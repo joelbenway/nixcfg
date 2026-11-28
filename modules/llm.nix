@@ -257,7 +257,7 @@
 
 
       def has_live_snapshot_links(
-          repo_dir: Path, blob_path: Path, removed: set[Path]
+          repo_dir: Path, blob_path: Path, removed: set[Path], dry_run: bool
       ) -> bool:
           """Re-scan repo_dir/snapshots for any remaining symlink resolving to blob_path."""
           snapshots_root = repo_dir / "snapshots"
@@ -266,7 +266,7 @@
           repo_resolved = repo_dir.resolve()
           target_resolved = blob_path.resolve()
           for entry in snapshots_root.rglob("*"):
-              if entry in removed or not entry.is_symlink():
+              if (dry_run and entry in removed) or not entry.is_symlink():
                   continue
               try:
                   raw = os.readlink(entry)
@@ -282,12 +282,13 @@
           path: Path, dry_run: bool, reason: str, removed: set[Path]
       ) -> tuple[bool, int]:
           """Attempt to unlink path. Returns (removed_ok, bytes_freed)."""
-          if path in removed:
+          if dry_run and path in removed:
               return True, 0
           try:
               st = path.lstat()
           except FileNotFoundError:
-              removed.add(path)
+              if dry_run:
+                  removed.add(path)
               return True, 0
           except OSError as exc:
               print(f"WARNING: cannot stat {path}: {exc}", file=sys.stderr)
@@ -301,10 +302,8 @@
               return True, size
           try:
               path.unlink()
-              removed.add(path)
               return True, size
           except FileNotFoundError:
-              removed.add(path)
               return True, 0
           except OSError as exc:
               print(f"WARNING: failed to remove {path}: {exc}", file=sys.stderr)
@@ -465,39 +464,20 @@
           return blob_items, orphan_blobs, partial_files
 
 
-      def rmdir_if_empty(path: Path, dry_run: bool) -> None:
-          if not path.is_dir() or path.is_symlink():
-              return
+      def is_path_open(path: Path, open_paths: set[Path]) -> bool:
+          if path in open_paths:
+              return True
           try:
-              if any(path.iterdir()):
-                  return
+              return path.resolve() in open_paths
           except OSError:
-              return
-          if not dry_run:
-              try:
-                  path.rmdir()
-              except OSError:
-                  # Non-empty due to concurrent write or permission issue: leave in place
-                  pass
-
-
-      def prune_empty_repo_dirs(cache_dir: Path, dry_run: bool) -> None:
-          """Remove empty directories bottom-up via atomic rmdir(); never touch .locks/."""
-          for repo_dir in sorted(cache_dir.glob("models--*")):
-              if not repo_dir.is_dir() or repo_dir.is_symlink():
-                  continue
-              for sub in sorted(
-                  repo_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True
-              ):
-                  rmdir_if_empty(sub, dry_run)
-              rmdir_if_empty(repo_dir, dry_run)
+              return False
 
 
       def is_blob_open(rec: dict, open_paths: set[Path]) -> bool:
-          if rec["blob_path"] in open_paths:
+          if is_path_open(rec["blob_path"], open_paths):
               return True
           for ref in rec["refs"]:
-              if ref["snap_path"] in open_paths:
+              if not ref["is_symlink"] and is_path_open(ref["snap_path"], open_paths):
                   return True
           return False
 
@@ -509,32 +489,44 @@
           reason: str,
           removed: set[Path],
       ) -> tuple[bool, int]:
-          """Remove recorded snapshot links, then remove backing blob under shared flock
-          only if no snapshot links remain. Returns (blob_removed_ok, bytes_freed).
+          """Acquire shared blob flock, re-check open/mmap status, unlink recorded
+          snapshot links, and remove backing blob only if no live snapshot links
+          remain. Returns (blob_removed_ok, bytes_freed).
           """
-          freed = 0
-          all_refs_removed = True
-          for ref in rec["refs"]:
-              snap = ref["snap_path"]
-              if snap == rec["blob_path"]:
-                  # Degraded mode (regular file directly in snapshots/): handled below
-                  continue
-              ok, b = unlink_path(snap, dry_run, f"{reason}/snapshot", removed)
-              freed += b
-              if not ok:
-                  all_refs_removed = False
-
-          if not all_refs_removed:
-              return False, freed
-
           with acquire_blob_lock(
               cache_dir, rec["repo_dir"], rec["blob_path"], dry_run
           ) as locked:
               if not locked:
+                  return False, 0
+
+              # Refresh /proc open+mmap check under the lock before any unlink
+              if is_blob_open(rec, open_files_under(cache_dir)):
+                  rec["in_use"] = True
+                  return False, 0
+
+              freed = 0
+              all_refs_removed = True
+              for ref in rec["refs"]:
+                  snap = ref["snap_path"]
+                  if snap == rec["blob_path"]:
+                      # Degraded mode (regular file directly in snapshots/): handled below
+                      continue
+                  ok, b = unlink_path(snap, dry_run, f"{reason}/snapshot", removed)
+                  freed += b
+                  if not ok:
+                      all_refs_removed = False
+
+              if not all_refs_removed:
                   return False, freed
-              if has_live_snapshot_links(rec["repo_dir"], rec["blob_path"], removed):
+
+              if has_live_snapshot_links(
+                  rec["repo_dir"], rec["blob_path"], removed, dry_run
+              ):
                   return False, freed
-              blob_ok, blob_freed = unlink_path(rec["blob_path"], dry_run, reason, removed)
+
+              blob_ok, blob_freed = unlink_path(
+                  rec["blob_path"], dry_run, reason, removed
+              )
               freed += blob_freed
               return blob_ok, freed
 
@@ -615,7 +607,7 @@
           retained_orphan_bytes = 0
 
           # Phase 1a: Remove unreferenced blobs under models--*/blobs/
-          # Re-check snapshot reachability under the shared blob lock before unlinking.
+          # Re-check open/mmap status and snapshot reachability under the shared blob lock.
           for ob in orphan_blobs:
               if ob["in_use"]:
                   retained_orphan_bytes += ob["size"]
@@ -623,8 +615,14 @@
               with acquire_blob_lock(
                   cache_dir, ob["repo_dir"], ob["blob_path"], args.dry_run
               ) as locked:
-                  if not locked or has_live_snapshot_links(
-                      ob["repo_dir"], ob["blob_path"], removed
+                  if not locked:
+                      retained_orphan_bytes += ob["size"]
+                      continue
+                  if is_path_open(ob["blob_path"], open_files_under(cache_dir)):
+                      retained_orphan_bytes += ob["size"]
+                      continue
+                  if has_live_snapshot_links(
+                      ob["repo_dir"], ob["blob_path"], removed, args.dry_run
                   ):
                       retained_orphan_bytes += ob["size"]
                       continue
@@ -642,21 +640,34 @@
                   continue
 
               # If a blob is referenced by BOTH declared and orphan snapshots, unlink only
-              # the orphan snapshot symlinks and keep the backing blob intact.
+              # the orphan snapshot symlinks under the blob lock while keeping the backing blob.
               declared_refs = [r for r in it["refs"] if r["declared"] is not None]
               orphan_refs = [r for r in it["refs"] if r["declared"] is None]
 
               if declared_refs and orphan_refs:
-                  remaining_refs = list(declared_refs)
-                  for ref in orphan_refs:
-                      if ref["snap_path"] != it["blob_path"]:
-                          ok, freed = unlink_path(
-                              ref["snap_path"], args.dry_run, "orphan-snapshot", removed
-                          )
-                          freed_total += freed
-                          if not ok:
-                              remaining_refs.append(ref)
-                  it["refs"] = remaining_refs
+                  with acquire_blob_lock(
+                      cache_dir, it["repo_dir"], it["blob_path"], args.dry_run
+                  ) as locked:
+                      if not locked:
+                          kept.append(it)
+                          continue
+                      if is_blob_open(it, open_files_under(cache_dir)):
+                          it["in_use"] = True
+                          kept.append(it)
+                          continue
+                      remaining_refs = list(declared_refs)
+                      for ref in orphan_refs:
+                          if ref["snap_path"] != it["blob_path"]:
+                              ok, freed = unlink_path(
+                                  ref["snap_path"],
+                                  args.dry_run,
+                                  "orphan-snapshot",
+                                  removed,
+                              )
+                              freed_total += freed
+                              if not ok:
+                                  remaining_refs.append(ref)
+                      it["refs"] = remaining_refs
 
               if not declared_refs:
                   blob_ok, freed = evict_blob_record(
@@ -680,6 +691,7 @@
 
           # Phase 3: Enforce size cap via LRU eviction of oldest unpinned, idle blobs.
           # Partial downloads count toward cache usage but are kept out of eviction candidates.
+          # evict_blob_record refreshes /proc open+mmap status under the blob lock per candidate.
           remaining_bytes = (
               partial_bytes + retained_orphan_bytes + sum(it["size"] for it in kept)
           )
@@ -687,13 +699,9 @@
               [it for it in kept if not it["pin"] and not it["in_use"]],
               key=lambda x: x["last_used"],
           )
-          # Refresh open/mmap'd file snapshot immediately before LRU eviction
-          open_now = open_files_under(cache_dir)
           for it in evictable:
               if remaining_bytes <= max_size_bytes:
                   break
-              if is_blob_open(it, open_now):
-                  continue
               blob_ok, freed = evict_blob_record(
                   cache_dir, it, args.dry_run, f"size-cap>{args.max_size_gb:g}GiB", removed
               )
@@ -701,8 +709,10 @@
               if blob_ok:
                   remaining_bytes -= it["size"]
 
-          # Phase 4: Remove empty directories bottom-up via rmdir(); never touch .locks/
-          prune_empty_repo_dirs(cache_dir, args.dry_run)
+          # Downloader-owned directories (models--*/blobs, snapshots, refs, .locks) are
+          # intentionally left in place during live GC: llama.cpp creates blobs/ once
+          # before its retry loop outside the OID lock, so pruning an empty directory can
+          # break an in-flight download while empty directories consume negligible space.
 
           if remaining_bytes > max_size_bytes:
               print(

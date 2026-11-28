@@ -200,8 +200,10 @@ in {
                         --replace-warn "nodeOptions:{ca:R}" "nodeOptions:{ca:R,rejectUnauthorized:!1}"
                     fi
                   '';
-                # Suppress core dumps from Electron node.mojom.NodeService teardown
-                # segfaults/traps on close so DrKonqi does not emit crash popups.
+                # Prevent systemd-coredump from storing large core files on disk when
+                # Electron node.mojom.NodeService hits teardown segfaults/traps on close.
+                # Note: with a piped core_pattern, crash events are still logged (and
+                # DrKonqi's global notifier can still notify without a stored core).
                 preFixup =
                   (old.preFixup or "")
                   + ''
