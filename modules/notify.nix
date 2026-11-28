@@ -224,6 +224,14 @@ in {
 
   config = lib.mkMerge [
     (lib.mkIf cfgServer.enable {
+      firefox.publishedBookmarks.Services = [
+        {
+          name = "ntfy";
+          tags = ["ntfy" "services"];
+          url = "https://${cfgServer.domain}";
+        }
+      ];
+
       impermanence.persistentServices.ntfy-sh = {
         directory = cfgServer.dataDir;
         createUser = true;

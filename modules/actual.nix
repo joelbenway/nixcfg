@@ -7,6 +7,7 @@
   ...
 }: let
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
+  servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.actual;
 in {
   options.actual = {
@@ -32,6 +33,14 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    firefox.publishedBookmarks.Services = [
+      {
+        name = "actual";
+        tags = ["actual" "services"];
+        url = "https://${servicesCatalog.actual.domain}";
+      }
+    ];
+
     services.actual = {
       enable = true;
       openFirewall = false;

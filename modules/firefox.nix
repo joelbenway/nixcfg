@@ -2,9 +2,86 @@
 # SPDX-License-Identifier: MIT
 {
   config,
+  hostname ? "",
   lib,
+  self ? {},
   ...
-}: {
+}: let
+  bookmarkType = lib.types.submodule {
+    options = {
+      name = lib.mkOption {
+        type = lib.types.str;
+        description = "Bookmark display name";
+      };
+      url = lib.mkOption {
+        type = lib.types.str;
+        description = "Bookmark URL";
+      };
+      tags = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [];
+        description = "Bookmark tags";
+      };
+      keyword = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional keyword shortcut";
+      };
+    };
+  };
+
+  bookmarkGroupsType = lib.types.attrsOf (lib.types.listOf bookmarkType);
+
+  remotePublishedGroups =
+    map (
+      host:
+        if host != hostname && self ? nixosConfigurations && self.nixosConfigurations ? ${host}
+        then self.nixosConfigurations.${host}.config.firefox.publishedBookmarks or {}
+        else {}
+    )
+    config.firefox.fleetBookmarkHosts;
+
+  mergeBookmarkGroups = groupsList:
+    lib.foldl' (
+      acc: groups:
+        lib.zipAttrsWith (_: lists: lib.concatLists lists) [acc groups]
+    ) {}
+    groupsList;
+
+  allBookmarkGroups = mergeBookmarkGroups (
+    [
+      config.firefox.bookmarkGroups
+      config.firefox.publishedBookmarks
+    ]
+    ++ remotePublishedGroups
+  );
+
+  preferredGroupOrder = ["NixOS" "Services" "Network"];
+  extraGroupNames = lib.sort (a: b: a < b) (
+    lib.filter (name: !(lib.elem name preferredGroupOrder)) (builtins.attrNames allBookmarkGroups)
+  );
+  orderedGroupNames =
+    lib.filter (name: (allBookmarkGroups.${name} or []) != []) (preferredGroupOrder ++ extraGroupNames);
+
+  sanitizeBookmark = bm:
+    {
+      inherit (bm) name url;
+    }
+    // lib.optionalAttrs (bm.tags != []) {inherit (bm) tags;}
+    // lib.optionalAttrs (bm.keyword != null) {inherit (bm) keyword;};
+
+  toolbarFolders =
+    map (groupName: let
+      entries = lib.unique (map sanitizeBookmark allBookmarkGroups.${groupName});
+    in {
+      name = groupName;
+      bookmarks =
+        if groupName == "Services"
+        then lib.sort (a: b: a.name < b.name) entries
+        else entries;
+    })
+    orderedGroupNames;
+in {
   options.firefox = {
     enable = lib.mkEnableOption "Enables firefox browser";
     extensions = lib.mkOption {
@@ -27,9 +104,50 @@
       default = {};
       description = "Attribute set of extension IDs to their settings";
     };
+    bookmarkGroups = lib.mkOption {
+      type = bookmarkGroupsType;
+      default = {};
+      description = "Host-local Firefox bookmark toolbar folders, keyed by folder name.";
+    };
+    publishedBookmarks = lib.mkOption {
+      type = bookmarkGroupsType;
+      default = {};
+      description = "Bookmarks published by enabled services on this host for fleet Firefox clients.";
+    };
+    fleetBookmarkHosts = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = ["zita"];
+      description = "Fleet hostnames whose enabled firefox.publishedBookmarks are imported into Firefox.";
+    };
   }; # options
 
   config = lib.mkIf config.firefox.enable {
+    firefox.bookmarkGroups.NixOS = [
+      {
+        name = "manual";
+        url = "https://nixos.org/manual/nixos/unstable/";
+      }
+      {
+        name = "wiki";
+        tags = ["wiki" "nix"];
+        url = "https://wiki.nixos.org/";
+      }
+      {
+        name = "package search";
+        tags = ["package" "search" "nix"];
+        url = "https://search.nixos.org/packages";
+      }
+      {
+        name = "home-manager search";
+        tags = ["home-manager" "search" "nix"];
+        url = "https://home-manager-options.extranix.com/?query=&release=master";
+      }
+      {
+        name = "noogle";
+        tags = ["api" "search" "nix"];
+        url = "https://noogle.dev/";
+      }
+    ];
     services.psd.enable = true;
 
     programs.firefox = {
@@ -267,41 +385,10 @@
               bookmarks = {
                 force = true;
                 settings = [
-                  # {
-                  #   name = "wikipedia";
-                  #   tags = ["wiki"];
-                  #   keyword = "wiki";
-                  #   url = "https://en.wikipedia.org/wiki/Special:Search?search=%s&go=Go";
-                  # }
                   {
-                    name = "Nix sites";
+                    name = "Bookmarks Toolbar";
                     toolbar = true;
-                    bookmarks = [
-                      {
-                        name = "manual";
-                        url = "https://nixos.org/manual/nixos/unstable/";
-                      }
-                      {
-                        name = "wiki";
-                        tags = ["wiki" "nix"];
-                        url = "https://wiki.nixos.org/";
-                      }
-                      {
-                        name = "package search";
-                        tags = ["package" "search" "nix"];
-                        url = "https://search.nixos.org/packages";
-                      }
-                      {
-                        name = "home-manager search";
-                        tags = ["home-manager" "search" "nix"];
-                        url = "https://home-manager-options.extranix.com/?query=&release=master";
-                      }
-                      {
-                        name = "noogle";
-                        tags = ["api" "search" "nix"];
-                        url = "https://noogle.dev/";
-                      }
-                    ];
+                    bookmarks = toolbarFolders;
                   }
                 ]; # settings
               }; # bookmarks

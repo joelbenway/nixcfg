@@ -88,6 +88,14 @@ in {
       cfg.users);
   in
     lib.mkIf cfg.enable {
+      firefox.publishedBookmarks.Services = [
+        {
+          name = "copyparty";
+          tags = ["copyparty" "services"];
+          url = "https://${cfg.domain}";
+        }
+      ];
+
       containers.copyparty = {
         autoStart = true;
 

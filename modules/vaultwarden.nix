@@ -44,6 +44,14 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    firefox.publishedBookmarks.Services = [
+      {
+        name = "vaultwarden";
+        tags = ["vaultwarden" "services"];
+        url = "https://${cfg.domain}";
+      }
+    ];
+
     services.vaultwarden = {
       enable = true;
       dbBackend = "sqlite";

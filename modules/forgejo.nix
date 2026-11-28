@@ -360,5 +360,13 @@ in {
         "d ${cfg.backupDir} 0750 forgejo forgejo -"
       ]
       ++ lib.optional cfg.runner.enable "d /var/lib/forgejo-runner 0750 forgejo-runner forgejo-runner -";
+
+    firefox.publishedBookmarks.Services = [
+      {
+        name = "forgejo";
+        tags = ["forgejo" "services"];
+        url = "https://${cfg.domain}";
+      }
+    ];
   };
 }
