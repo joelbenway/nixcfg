@@ -70,6 +70,14 @@
   }; # options.tailscale
 
   config = lib.mkIf config.tailscale.enable {
+    firefox.bookmarkGroups.Network = [
+      {
+        name = "Tailscale Admin";
+        tags = ["tailscale" "network"];
+        url = "https://login.tailscale.com/admin/machines";
+      }
+    ];
+
     services.tailscale = {
       enable = true;
       openFirewall = true;

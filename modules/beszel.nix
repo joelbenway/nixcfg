@@ -212,6 +212,14 @@ in {
     })
 
     (lib.mkIf cfgHub.enable {
+      firefox.publishedBookmarks.Services = [
+        {
+          name = "beszel";
+          tags = ["beszel" "services"];
+          url = "https://${cfgHub.domain}";
+        }
+      ];
+
       impermanence.persistentServices.beszel-hub = {
         directory = cfgHub.dataDir;
         createUser = true;

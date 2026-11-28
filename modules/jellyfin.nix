@@ -7,6 +7,7 @@
   ...
 }: let
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
+  servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.jellyfin;
 in {
   options.jellyfin = {
@@ -110,6 +111,14 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    firefox.publishedBookmarks.Services = [
+      {
+        name = "jellyfin";
+        tags = ["jellyfin" "services"];
+        url = "https://${servicesCatalog.jellyfin.domain}";
+      }
+    ];
+
     services.jellyfin = {
       enable = true;
       inherit
