@@ -6,7 +6,7 @@
 #
 # Model weights are never placed in /nix/store. llama-server downloads GGUF
 # blobs lazily into LLAMA_CACHE on first request, preserves active models
-# across reboots, and llm-cache-gc prunes removed, stale, or over-budget blobs.
+# across reboots, and gguf-cache-gc prunes removed, stale, or over-budget blobs.
 {
   serverHost = "zita";
 

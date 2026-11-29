@@ -59,6 +59,11 @@
     };
     # Intentionally omit nixpkgs.follows so packages hit cache.numtide.com binary cache
     llm-agents.url = "github:numtide/llm-agents.nix";
+
+    gguf-cache-gc = {
+      url = "github:joelbenway/gguf-cache-gc";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = {
