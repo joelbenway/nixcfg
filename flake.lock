@@ -297,6 +297,26 @@
         "type": "github"
       }
     },
+    "kmail-provision": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795988509,
+        "narHash": "sha256-3n+NpZzF5yLmWgN+dBeY4PIyNBxa3a1VwlTmgNyUsMQ=",
+        "owner": "joelbenway",
+        "repo": "kmail-provision",
+        "rev": "b3b73080aac00feddd97c6958aeb6774db8c5699",
+        "type": "github"
+      },
+      "original": {
+        "owner": "joelbenway",
+        "repo": "kmail-provision",
+        "type": "github"
+      }
+    },
     "lanzaboote": {
       "inputs": {
         "crane": "crane",
@@ -500,6 +520,7 @@
         "hex": "hex",
         "home-manager": "home-manager",
         "impermanence": "impermanence",
+        "kmail-provision": "kmail-provision",
         "lanzaboote": "lanzaboote",
         "llm-agents": "llm-agents",
         "nixos-hardware": "nixos-hardware",

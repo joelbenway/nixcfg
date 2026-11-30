@@ -64,6 +64,11 @@
       url = "github:joelbenway/gguf-cache-gc";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    kmail-provision = {
+      url = "github:joelbenway/kmail-provision";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = {
@@ -114,10 +119,14 @@
       default = import ./shell.nix {inherit pkgs;};
     });
 
-    packages = forEachSupportedSystem ({pkgs, ...}: {
+    packages = forEachSupportedSystem ({
+      pkgs,
+      system,
+      ...
+    }: {
       beszel-query = import ./pkgs/beszel-query {inherit pkgs;};
       fleet-notify = import ./pkgs/fleet-notify {inherit pkgs;};
-      kmail-provision = import ./pkgs/kmail-provision {inherit pkgs;};
+      kmail-provision = inputs.kmail-provision.packages.${system}.default;
     });
 
     checks = forEachSupportedSystem ({system, ...}: {

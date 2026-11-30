@@ -16,7 +16,7 @@ tags:
 
 # How to Configure Declarative KMail Provisioning
 
-`modules/kmail.nix` + `pkgs/kmail-provision` declaratively provisions KMail incoming IMAP accounts, outgoing SMTP transports, Send-As aliases, Kleopatra/GnuPG key bindings, and QtKeychain passwords from an `agenix`-encrypted JSON file—keeping all email addresses and app passwords out of the public `nixcfg` repository.
+`modules/kmail.nix` + [`github:joelbenway/kmail-provision`](https://github.com/joelbenway/kmail-provision) declaratively provisions KMail incoming IMAP accounts, outgoing SMTP transports, Send-As aliases, Kleopatra/GnuPG key bindings, and QtKeychain passwords from an `agenix`-encrypted JSON file—keeping all email addresses and app passwords out of the public `nixcfg` repository.
 
 ---
 

@@ -4,6 +4,7 @@
   config,
   lib,
   pkgs,
+  inputs,
   ...
 }: let
   userConfigType = lib.types.submodule {
@@ -29,7 +30,7 @@
     };
   };
 
-  kmailProvision = import ../pkgs/kmail-provision {inherit pkgs;};
+  kmailProvision = inputs.kmail-provision.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
   # Escape an argument for systemd ExecStart= (quotes + backslash/specifier/env escaping).
   escapeSystemdArg = s: ''"${lib.replaceStrings ["\\" "\"" "%" "$"] ["\\\\" "\\\"" "%%" "$$"] s}"'';
