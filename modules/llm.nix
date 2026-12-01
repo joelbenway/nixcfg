@@ -73,6 +73,17 @@
       modelsCatalog.models
     )
   );
+
+  cacheGcPackage = inputs.gguf-cache-gc.packages.${pkgs.stdenv.hostPlatform.system}.default;
+
+  llmCacheGcWrapper = pkgs.writeShellScriptBin "llm-cache-gc" ''
+    exec ${cacheGcPackage}/bin/gguf-cache-gc \
+      --cache-dir ${lib.escapeShellArg (toString cfg.cacheDir)} \
+      --manifest ${lib.escapeShellArg (toString declaredModelsJson)} \
+      --max-age-days ${lib.escapeShellArg (toString cfg.cacheGc.maxAgeDays)} \
+      --max-size-gb ${lib.escapeShellArg (toString cfg.cacheGc.maxSizeGB)} \
+      "$@"
+  '';
 in {
   options.llm = {
     enable = lib.mkEnableOption "Local LLM inference server (llama.cpp Router Mode)";
@@ -142,13 +153,13 @@ in {
       maxAgeDays = lib.mkOption {
         type = lib.types.int;
         default = 30;
-        description = "Evict unpinned models untouched (atime/mtime) for longer than this many days.";
+        description = "Positive day threshold (> 0) for evicting unpinned models untouched for longer than this many days.";
       };
 
       maxSizeGB = lib.mkOption {
         type = lib.types.int;
         default = 45;
-        description = "Soft size budget in GiB for LLAMA_CACHE; oldest-used unpinned models are evicted LRU above this.";
+        description = "Positive soft size budget (> 0 GiB) for LLAMA_CACHE; oldest-used unpinned models are evicted LRU above this.";
       };
 
       dates = lib.mkOption {
@@ -162,8 +173,20 @@ in {
   imports = [inputs.gguf-cache-gc.nixosModules.default];
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.cacheGc.maxAgeDays > 0;
+        message = "llm.cacheGc.maxAgeDays must be > 0 (got ${toString cfg.cacheGc.maxAgeDays}); gguf-cache-gc treats 0 as disabling age eviction rather than an immediate threshold.";
+      }
+      {
+        assertion = cfg.cacheGc.maxSizeGB > 0;
+        message = "llm.cacheGc.maxSizeGB must be > 0 (got ${toString cfg.cacheGc.maxSizeGB}); gguf-cache-gc treats 0 as an unlimited cache budget rather than a 0 GiB limit.";
+      }
+    ];
+
     environment.systemPackages = [
       cfg.package
+      llmCacheGcWrapper
     ];
 
     users.users.llama-cpp = {
@@ -242,7 +265,7 @@ in {
     # gguf-cache-gc garbage collector (via imported module)
     services.gguf-cache-gc = lib.mkIf cfg.cacheGc.enable {
       enable = true;
-      package = inputs.gguf-cache-gc.packages.${pkgs.system}.default;
+      package = cacheGcPackage;
       cacheDir = cfg.cacheDir;
       createCacheDir = false;
       manifest = declaredModelsJson;
