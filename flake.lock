@@ -184,6 +184,26 @@
         "type": "github"
       }
     },
+    "gguf-cache-gc": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795967818,
+        "narHash": "sha256-GLHlgDGrjJUEBjpS9TwIPQO2NQbhXdCgTUVzaLKCRDQ=",
+        "owner": "joelbenway",
+        "repo": "gguf-cache-gc",
+        "rev": "3bd83f9f63a9fce73a254cbe4882eaa68fad844d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "joelbenway",
+        "repo": "gguf-cache-gc",
+        "type": "github"
+      }
+    },
     "hermes-agent": {
       "inputs": {
         "flake-parts": "flake-parts",
@@ -274,6 +294,26 @@
       "original": {
         "owner": "nix-community",
         "repo": "impermanence",
+        "type": "github"
+      }
+    },
+    "kmail-provision": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795988509,
+        "narHash": "sha256-3n+NpZzF5yLmWgN+dBeY4PIyNBxa3a1VwlTmgNyUsMQ=",
+        "owner": "joelbenway",
+        "repo": "kmail-provision",
+        "rev": "b3b73080aac00feddd97c6958aeb6774db8c5699",
+        "type": "github"
+      },
+      "original": {
+        "owner": "joelbenway",
+        "repo": "kmail-provision",
         "type": "github"
       }
     },
@@ -475,10 +515,12 @@
         "agenix": "agenix",
         "copyparty": "copyparty",
         "disko": "disko",
+        "gguf-cache-gc": "gguf-cache-gc",
         "hermes-agent": "hermes-agent",
         "hex": "hex",
         "home-manager": "home-manager",
         "impermanence": "impermanence",
+        "kmail-provision": "kmail-provision",
         "lanzaboote": "lanzaboote",
         "llm-agents": "llm-agents",
         "nixos-hardware": "nixos-hardware",
