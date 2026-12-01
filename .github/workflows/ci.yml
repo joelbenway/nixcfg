@@ -196,3 +196,6 @@ jobs:
           else
             nix eval ".#nixosConfigurations.${HOST}.config.system.build.toplevel.drvPath"
           fi
+          if [ "$HOST" = "zita" ]; then
+            nix build --no-link ".#nixosConfigurations.zita.config.services.caddy.package.src"
+          fi

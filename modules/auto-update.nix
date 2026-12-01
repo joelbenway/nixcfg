@@ -225,6 +225,7 @@ in {
         after = ["network-online.target" "tailscaled.service"];
         wants = ["network-online.target"];
         restartIfChanged = false;
+        stopIfChanged = false;
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${updateScript}/bin/nixos-auto-update";
@@ -288,6 +289,11 @@ in {
         description = "Read-only Git daemon serving nixcfg and nixos-secrets on Tailscale";
         after = ["network.target" "tailscaled.service"];
         wantedBy = ["multi-user.target"];
+        environment = {
+          GIT_CONFIG_COUNT = "1";
+          GIT_CONFIG_KEY_0 = "safe.directory";
+          GIT_CONFIG_VALUE_0 = "*";
+        };
         serviceConfig = {
           Type = "simple";
           ExecStart = "${pkgs.git}/bin/git daemon --reuseaddr --export-all --base-path=${cfg.stateDir} ${cfg.stateDir}";
