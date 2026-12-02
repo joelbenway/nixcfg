@@ -88,6 +88,14 @@ in {
       cfg.users);
   in
     lib.mkIf cfg.enable {
+      # Ensure container@copyparty stops before systemd-machined so systemd-nspawn's
+      # shutdown unregister D-Bus call does not re-activate systemd-machined.service
+      # without its socket during switch-to-configuration.
+      systemd.services."container@copyparty".after = [
+        "systemd-machined.service"
+        "systemd-machined.socket"
+      ];
+
       firefox.publishedBookmarks.Services = [
         {
           name = "copyparty";
