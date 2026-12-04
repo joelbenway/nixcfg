@@ -20,6 +20,18 @@ in {
 
   nixpkgs.overlays = [
     (_final: prev: {
+      # Nixpkgs 27.05's pihole preFixup only patches advanced/Scripts/*.sh,
+      # leaving /etc/.pihole unpatched in database_migration/*.sh (breaks v20 -> v21 gravity upgrade).
+      pihole = prev.pihole.overrideAttrs (old: {
+        preFixup =
+          ''
+            scriptsDir="$out/share/pihole"
+            substituteInPlace "$scriptsDir"/advanced/Scripts/database_migration/*.sh \
+              --replace-quiet /etc/.pihole "$scriptsDir" \
+              --replace-quiet /opt/pihole "$scriptsDir/advanced/Scripts"
+          ''
+          + (old.preFixup or "");
+      });
       pihole-ftl = prev.pihole-ftl.overrideAttrs (old: {
         env.NIX_CFLAGS_COMPILE = (old.env.NIX_CFLAGS_COMPILE or "") + " -Wno-error=unused-but-set-variable";
       });
@@ -124,7 +136,8 @@ in {
           do-udp = true;
           do-tcp = true;
           harden-dnssec-stripped = true;
-          harden-referral-path = true;
+          # Avoid false SERVFAILs on asymmetric parent/child NS delegations in recursive mode
+          harden-referral-path = false;
           qname-minimisation = true;
           root-hints = "${pkgs.dns-root-data}/root.hints";
           cache-min-ttl = 300;
@@ -156,7 +169,17 @@ in {
     };
   };
 
-  systemd.services.pihole-ftl.wants = ["pihole-ftl-groups.service"];
+  systemd.services.unbound = {
+    # Let WAN qdisc/IFB setup settle before sending recursive root/DNSKEY probes
+    after = ["cake-sqm.service"];
+    wants = ["cake-sqm.service"];
+  };
+
+  systemd.services.pihole-ftl = {
+    after = ["unbound.service"];
+    before = ["nss-lookup.target"];
+    wants = ["unbound.service" "pihole-ftl-groups.service"];
+  };
 
   systemd.services.pihole-ftl-groups = {
     description = "Pi-hole FTL Group Management Configuration";
@@ -168,7 +191,7 @@ in {
       User = config.services.pihole-ftl.user;
       Group = config.services.pihole-ftl.group;
     };
-    path = with pkgs; [sqlite procps];
+    path = with pkgs; [sqlite procps dnsutils];
     script = let
       gravityDb = config.services.pihole-ftl.settings.files.gravity;
       sqlStatements = lib.concatStringsSep "\n" (
@@ -223,13 +246,26 @@ in {
         exit 0
       fi
 
-      sqlite3 "${gravityDb}" << 'EOF'
+      changed=$(
+        sqlite3 "${gravityDb}" << 'EOF'
       PRAGMA busy_timeout = 5000;
       ${sqlStatements}
+      SELECT total_changes();
       EOF
+      )
 
-      pkill -RTMIN pihole-FTL || true
-      echo "Pi-hole groups configured successfully."
+      changed=$(printf '%s\n' "$changed" | tail -n1)
+      if [ "''${changed:-0}" -gt 0 ] 2>/dev/null; then
+        pkill -RTMIN pihole-FTL || true
+        # Wait for FTL's background gravity reload to finish holding SHM locks before handoff
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+          if dig @127.0.0.1 michael.home +short +time=2 +tries=1 >/dev/null 2>&1; then
+            break
+          fi
+          sleep 1
+        done
+      fi
+      echo "Pi-hole groups configured successfully (changes: ''${changed:-0})."
     '';
   };
 
