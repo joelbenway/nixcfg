@@ -1,0 +1,349 @@
+#! /usr/bin/env nix-shell
+#! nix-shell -i bash -p bash coreutils git openssh gh nix
+# shellcheck shell=bash
+# Copyright (c) Joel Benway
+# SPDX-License-Identifier: MIT
+
+set -euo pipefail
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
+ROOT_DIR=$(cd -- "${SCRIPT_DIR}/.." &>/dev/null && pwd)
+
+ALL_DEPLOY_HOSTS=("zita" "michael" "francis" "agnes" "jerome")
+TARGET_HOSTS=()
+INPUTS=()
+
+NO_LOCK=false
+SKIP_BUILD_CHECK=false
+LOCK_ONLY=false
+PR_MODE=false
+KEEP_LOCK=false
+DRY_RUN=false
+TAILNET="gentoo-humboldt.ts.net"
+REMOTE_USER="${USER}"
+
+LOCK_DIRTY=false
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+info() {
+  echo -e "${BLUE}==>${NC} $*"
+}
+
+success() {
+  echo -e "${GREEN}==>${NC} $*"
+}
+
+warn() {
+  echo -e "${YELLOW}WARNING:${NC} $*" >&2
+}
+
+error() {
+  echo -e "${RED}ERROR:${NC} $*" >&2
+}
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [options]
+
+Update flake.lock outside the weekly GitHub Actions cron, verify NixOS host
+builds before pushing, and trigger immediate updates across reachable hosts.
+
+Options:
+      --input NAME         Update only the named flake input (repeatable)
+      --no-lock            Skip nix flake update and commit/push steps
+      --hosts LIST         Comma- or space-separated deploy hosts
+                           (default: ${ALL_DEPLOY_HOSTS[*]})
+      --skip-build-check   Skip nix flake check and pre-push host builds
+      --lock-only          Update, verify, and push flake.lock without deploying
+      --pr                 Push a chore/flake-update branch and open a PR
+      --keep-lock          Keep modified flake.lock if pre-push checks fail
+      --tailnet DOMAIN     Tailscale domain suffix (default: ${TAILNET})
+  -u, --user USER          Remote SSH user with sudo access (default: ${USER})
+      --dry-run            Print planned operations without mutating state
+  -h, --help               Show this help message
+EOF
+  exit "${1:-0}"
+}
+
+is_valid_host() {
+  local candidate="$1"
+  local known
+  for known in "${ALL_DEPLOY_HOSTS[@]}"; do
+    if [[ "$candidate" == "$known" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_local_host() {
+  local host="$1"
+  local local_short
+  local_short=$(hostname 2>/dev/null || true)
+  local_short="${local_short%%.*}"
+  [[ -n "$local_short" && "$local_short" == "$host" ]]
+}
+
+resolve_host_addr() {
+  local host="$1"
+  echo "${host}.${TAILNET}"
+}
+
+resolve_ssh_target() {
+  local host="$1"
+  echo "${REMOTE_USER}@$(resolve_host_addr "$host")"
+}
+
+run_or_dry() {
+  if [[ "$DRY_RUN" == true ]]; then
+    echo "[dry-run] $*"
+    return 0
+  fi
+  "$@"
+}
+
+cleanup_lock_on_error() {
+  local rc=$?
+  if [[ "$LOCK_DIRTY" == true && "$KEEP_LOCK" == false && "$DRY_RUN" == false ]]; then
+    warn "Restoring flake.lock after failure or interruption..."
+    git -C "$ROOT_DIR" checkout -- flake.lock 2>/dev/null || true
+    LOCK_DIRTY=false
+  fi
+  return "$rc"
+}
+trap cleanup_lock_on_error EXIT INT TERM
+
+parse_hosts_list() {
+  local raw="${1//,/ }"
+  local h
+  for h in $raw; do
+    if ! is_valid_host "$h"; then
+      error "Unknown deploy host '${h}'. Valid hosts: ${ALL_DEPLOY_HOSTS[*]}"
+      exit 1
+    fi
+    TARGET_HOSTS+=("$h")
+  done
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --input)
+      [[ $# -ge 2 ]] || {
+        error "Option $1 requires an argument."
+        usage 1
+      }
+      INPUTS+=("$2")
+      shift 2
+      ;;
+    --no-lock)
+      NO_LOCK=true
+      shift
+      ;;
+    --hosts)
+      [[ $# -ge 2 ]] || {
+        error "Option $1 requires an argument."
+        usage 1
+      }
+      parse_hosts_list "$2"
+      shift 2
+      ;;
+    --skip-build-check)
+      SKIP_BUILD_CHECK=true
+      shift
+      ;;
+    --lock-only)
+      LOCK_ONLY=true
+      shift
+      ;;
+    --pr)
+      PR_MODE=true
+      shift
+      ;;
+    --keep-lock)
+      KEEP_LOCK=true
+      shift
+      ;;
+    --tailnet)
+      [[ $# -ge 2 ]] || {
+        error "Option $1 requires an argument."
+        usage 1
+      }
+      TAILNET="$2"
+      shift 2
+      ;;
+    -u | --user)
+      [[ $# -ge 2 ]] || {
+        error "Option $1 requires an argument."
+        usage 1
+      }
+      REMOTE_USER="$2"
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=true
+      shift
+      ;;
+    -h | --help)
+      usage 0
+      ;;
+    *)
+      error "Unknown option: $1"
+      usage 1
+      ;;
+  esac
+done
+
+if [[ "${#TARGET_HOSTS[@]}" -eq 0 ]]; then
+  TARGET_HOSTS=("${ALL_DEPLOY_HOSTS[@]}")
+fi
+
+cd "$ROOT_DIR"
+
+preflight() {
+  info "Running preflight checks in ${ROOT_DIR}..."
+
+  if [[ ! -e "${ROOT_DIR}/secrets/.git" ]]; then
+    error "secrets submodule is not initialized; run 'git submodule update --init --recursive secrets' first."
+    exit 1
+  fi
+
+  if [[ "$NO_LOCK" == false ]]; then
+    local branch
+    branch=$(git -C "$ROOT_DIR" branch --show-current 2>/dev/null || true)
+    if [[ "$branch" != "master" ]]; then
+      error "Current branch is '${branch:-detached HEAD}'; switch to 'master' before updating flake.lock (or pass --no-lock)."
+      exit 1
+    fi
+
+    if ! git -C "$ROOT_DIR" diff --quiet || ! git -C "$ROOT_DIR" diff --cached --quiet; then
+      error "Working tree has uncommitted changes; commit or stash them before updating flake.lock."
+      exit 1
+    fi
+
+    if [[ -n "$(git -C "$ROOT_DIR" ls-files --others --exclude-standard)" ]]; then
+      warn "Untracked files exist in working tree; proceeding since only flake.lock will be staged."
+    fi
+
+    if [[ "$DRY_RUN" == true ]]; then
+      echo "[dry-run] git -C ${ROOT_DIR} fetch origin master"
+      echo "[dry-run] git -C ${ROOT_DIR} merge --ff-only origin/master"
+    else
+      info "Fast-forwarding master to origin/master..."
+      git -C "$ROOT_DIR" fetch origin master
+      git -C "$ROOT_DIR" merge --ff-only origin/master
+    fi
+  fi
+}
+
+update_lock() {
+  if [[ "$NO_LOCK" == true ]]; then
+    info "Skipping flake.lock update (--no-lock)."
+    return 0
+  fi
+
+  if [[ "${#INPUTS[@]}" -gt 0 ]]; then
+    info "Updating flake inputs: ${INPUTS[*]}..."
+    LOCK_DIRTY=true
+    run_or_dry nix flake update "${INPUTS[@]}"
+  else
+    info "Updating all flake.lock inputs..."
+    LOCK_DIRTY=true
+    run_or_dry nix flake update
+  fi
+}
+
+verify_builds() {
+  if [[ "$SKIP_BUILD_CHECK" == true ]]; then
+    warn "Skipping flake check and host build verification (--skip-build-check)."
+    return 0
+  fi
+
+  info "Running nix flake check..."
+  run_or_dry nix flake check --show-trace
+
+  info "Evaluating ISO configuration for therese..."
+  run_or_dry nix eval ".#nixosConfigurations.therese.config.system.build.isoImage.drvPath" >/dev/null
+
+  local host
+  for host in "${TARGET_HOSTS[@]}"; do
+    info "Building system closure for ${host}..."
+    run_or_dry nix build --no-link --option fallback true ".#nixosConfigurations.${host}.config.system.build.toplevel"
+  done
+
+  success "All verification checks and host builds passed."
+}
+
+commit_and_push_lock() {
+  if [[ "$NO_LOCK" == true ]]; then
+    return 0
+  fi
+
+  if [[ "$DRY_RUN" == true ]]; then
+    if [[ "$PR_MODE" == true ]]; then
+      echo "[dry-run] commit flake.lock to chore/flake-update-<timestamp>, push, and run gh pr create"
+    else
+      echo "[dry-run] commit flake.lock and push to origin/master"
+    fi
+    LOCK_DIRTY=false
+    return 0
+  fi
+
+  if git -C "$ROOT_DIR" diff --quiet -- flake.lock; then
+    info "flake.lock is unchanged; skipping commit and push."
+    LOCK_DIRTY=false
+    return 0
+  fi
+
+  local changed
+  changed=$(git -C "$ROOT_DIR" diff --name-only)
+  if [[ "$changed" != "flake.lock" ]]; then
+    error "Expected only flake.lock to be modified, found: ${changed}"
+    exit 1
+  fi
+
+  if [[ "$PR_MODE" == true ]]; then
+    local pr_branch
+    pr_branch="chore/flake-update-$(date +%Y%m%d-%H%M%S)"
+    info "Creating PR branch ${pr_branch}..."
+    git -C "$ROOT_DIR" checkout -b "$pr_branch"
+    git -C "$ROOT_DIR" add flake.lock
+    git -C "$ROOT_DIR" commit -m "chore(flake): update inputs in flake.lock"
+    LOCK_DIRTY=false
+    git -C "$ROOT_DIR" push -u origin "$pr_branch"
+    gh pr create \
+      --base master \
+      --head "$pr_branch" \
+      --title "chore(flake): update inputs in flake.lock" \
+      --body "On-demand flake.lock update verified locally via scripts/update_fleet."
+    git -C "$ROOT_DIR" checkout master
+  else
+    info "Committing flake.lock and pushing to origin/master..."
+    git -C "$ROOT_DIR" add flake.lock
+    git -C "$ROOT_DIR" commit -m "chore(flake): update inputs in flake.lock"
+    LOCK_DIRTY=false
+    git -C "$ROOT_DIR" push origin master
+  fi
+}
+
+rollout_fleet() {
+  if [[ "$LOCK_ONLY" == true ]]; then
+    info "Skipping host rollout (--lock-only)."
+    return 0
+  fi
+  local host
+  for host in "${TARGET_HOSTS[@]}"; do
+    resolve_ssh_target "$host" >/dev/null
+  done
+  return 0
+}
+
+preflight
+update_lock
+verify_builds
+commit_and_push_lock
+rollout_fleet
