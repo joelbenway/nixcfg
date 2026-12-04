@@ -99,6 +99,18 @@ resolve_ssh_target() {
   echo "${REMOTE_USER}@$(resolve_host_addr "$host")"
 }
 
+probe_ssh_target() {
+  local host="$1"
+  local candidate
+  for candidate in "${REMOTE_USER}@${host}.${TAILNET}" "${REMOTE_USER}@${host}.skylab.home" "${REMOTE_USER}@${host}"; do
+    if ssh -o BatchMode=yes -o ConnectTimeout=5 "$candidate" true >/dev/null 2>&1; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 run_or_dry() {
   if [[ "$DRY_RUN" == true ]]; then
     echo "[dry-run] $*"
@@ -267,7 +279,11 @@ verify_builds() {
   run_or_dry nix flake check --show-trace
 
   info "Evaluating ISO configuration for therese..."
-  run_or_dry nix eval ".#nixosConfigurations.therese.config.system.build.isoImage.drvPath" >/dev/null
+  if [[ "$DRY_RUN" == true ]]; then
+    run_or_dry nix eval ".#nixosConfigurations.therese.config.system.build.isoImage.drvPath"
+  else
+    nix eval ".#nixosConfigurations.therese.config.system.build.isoImage.drvPath" >/dev/null
+  fi
 
   local host
   for host in "${TARGET_HOSTS[@]}"; do
@@ -330,15 +346,78 @@ commit_and_push_lock() {
   fi
 }
 
+trigger_host_update() {
+  local host="$1"
+  if [[ "$DRY_RUN" == true ]]; then
+    if is_local_host "$host"; then
+      echo "[dry-run] sudo systemctl start nixos-auto-update.service (${host}, local)"
+    else
+      echo "[dry-run] ssh -t $(resolve_ssh_target "$host") 'sudo systemctl start nixos-auto-update.service'"
+    fi
+    ROLL_RESULTS+=("${host}: DRY-RUN")
+    return 0
+  fi
+
+  if is_local_host "$host"; then
+    info "Triggering nixos-auto-update.service locally on ${host}..."
+    if sudo systemctl start nixos-auto-update.service; then
+      success "Updated ${host}."
+      ROLL_RESULTS+=("${host}: UPDATED")
+    else
+      error "Update failed on ${host}."
+      ROLL_RESULTS+=("${host}: FAILED")
+      ROLL_FAILED=true
+    fi
+    return 0
+  fi
+
+  local ssh_target
+  if ! ssh_target=$(probe_ssh_target "$host"); then
+    warn "${host} is unreachable; skipping (will update on its next timer)."
+    ROLL_RESULTS+=("${host}: SKIPPED (unreachable)")
+    return 0
+  fi
+
+  info "Triggering nixos-auto-update.service on ${host} (${ssh_target})..."
+  if ssh -t -o ConnectTimeout=10 "$ssh_target" "sudo systemctl start nixos-auto-update.service"; then
+    success "Updated ${host}."
+    ROLL_RESULTS+=("${host}: UPDATED")
+  else
+    error "Update failed on ${host}."
+    ROLL_RESULTS+=("${host}: FAILED")
+    ROLL_FAILED=true
+  fi
+}
+
 rollout_fleet() {
   if [[ "$LOCK_ONLY" == true ]]; then
     info "Skipping host rollout (--lock-only)."
     return 0
   fi
+
+  if [[ "$PR_MODE" == true && "$NO_LOCK" == false && "$DRY_RUN" == false ]]; then
+    warn "--pr opened a PR without updating master yet; hosts pull from origin/master."
+  fi
+
+  ROLL_RESULTS=()
+  ROLL_FAILED=false
+
   local host
   for host in "${TARGET_HOSTS[@]}"; do
-    resolve_ssh_target "$host" >/dev/null
+    trigger_host_update "$host"
   done
+
+  echo ""
+  info "Fleet rollout summary:"
+  local line
+  for line in "${ROLL_RESULTS[@]}"; do
+    echo "  ${line}"
+  done
+
+  if [[ "$ROLL_FAILED" == true ]]; then
+    error "One or more reachable hosts failed to update."
+    return 1
+  fi
   return 0
 }
 
