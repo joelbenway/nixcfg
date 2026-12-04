@@ -19,10 +19,13 @@ LOCK_ONLY=false
 PR_MODE=false
 KEEP_LOCK=false
 DRY_RUN=false
+HOSTS_SPECIFIED=false
 TAILNET="gentoo-humboldt.ts.net"
 REMOTE_USER="${USER}"
 
 LOCK_DIRTY=false
+PR_BRANCH_CREATED=""
+PR_BRANCH_PUSHED=false
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -84,7 +87,7 @@ is_valid_host() {
 is_local_host() {
   local host="$1"
   local local_short
-  local_short=$(hostname 2>/dev/null || true)
+  local_short=$(uname -n 2>/dev/null || printf '%s' "${HOSTNAME:-}")
   local_short="${local_short%%.*}"
   [[ -n "$local_short" && "$local_short" == "$host" ]]
 }
@@ -119,27 +122,53 @@ run_or_dry() {
   "$@"
 }
 
-cleanup_lock_on_error() {
+cleanup_on_exit() {
   local rc=$?
   if [[ "$LOCK_DIRTY" == true && "$KEEP_LOCK" == false && "$DRY_RUN" == false ]]; then
     warn "Restoring flake.lock after failure or interruption..."
-    git -C "$ROOT_DIR" checkout -- flake.lock 2>/dev/null || true
+    git -C "$ROOT_DIR" checkout HEAD -- flake.lock 2>/dev/null || true
     LOCK_DIRTY=false
+  fi
+  if [[ -n "$PR_BRANCH_CREATED" && "$DRY_RUN" == false ]]; then
+    git -C "$ROOT_DIR" checkout master 2>/dev/null || true
+    if [[ "$PR_BRANCH_PUSHED" == false ]]; then
+      git -C "$ROOT_DIR" branch -D "$PR_BRANCH_CREATED" 2>/dev/null || true
+    else
+      warn "PR branch '${PR_BRANCH_CREATED}' was pushed; clean it up remotely if needed."
+    fi
+    PR_BRANCH_CREATED=""
   fi
   return "$rc"
 }
-trap cleanup_lock_on_error EXIT INT TERM
+trap cleanup_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 parse_hosts_list() {
   local raw="${1//,/ }"
-  local h
+  local h existing seen
+  local added=0
   for h in $raw; do
     if ! is_valid_host "$h"; then
       error "Unknown deploy host '${h}'. Valid hosts: ${ALL_DEPLOY_HOSTS[*]}"
       exit 1
     fi
-    TARGET_HOSTS+=("$h")
+    seen=false
+    for existing in "${TARGET_HOSTS[@]}"; do
+      if [[ "$existing" == "$h" ]]; then
+        seen=true
+        break
+      fi
+    done
+    if [[ "$seen" == false ]]; then
+      TARGET_HOSTS+=("$h")
+    fi
+    added=$((added + 1))
   done
+  if [[ "$added" -eq 0 ]]; then
+    error "--hosts requires at least one host name."
+    exit 1
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -161,6 +190,7 @@ while [[ $# -gt 0 ]]; do
         error "Option $1 requires an argument."
         usage 1
       }
+      HOSTS_SPECIFIED=true
       parse_hosts_list "$2"
       shift 2
       ;;
@@ -210,7 +240,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "${#TARGET_HOSTS[@]}" -eq 0 ]]; then
+if [[ "$HOSTS_SPECIFIED" == false ]]; then
   TARGET_HOSTS=("${ALL_DEPLOY_HOSTS[@]}")
 fi
 
@@ -285,8 +315,15 @@ verify_builds() {
     nix eval ".#nixosConfigurations.therese.config.system.build.isoImage.drvPath" >/dev/null
   fi
 
+  local -a build_hosts
+  if [[ "$NO_LOCK" == false ]]; then
+    build_hosts=("${ALL_DEPLOY_HOSTS[@]}")
+  else
+    build_hosts=("${TARGET_HOSTS[@]}")
+  fi
+
   local host
-  for host in "${TARGET_HOSTS[@]}"; do
+  for host in "${build_hosts[@]}"; do
     info "Building system closure for ${host}..."
     run_or_dry nix build --no-link --option fallback true ".#nixosConfigurations.${host}.config.system.build.toplevel"
   done
@@ -327,16 +364,20 @@ commit_and_push_lock() {
     pr_branch="chore/flake-update-$(date +%Y%m%d-%H%M%S)"
     info "Creating PR branch ${pr_branch}..."
     git -C "$ROOT_DIR" checkout -b "$pr_branch"
+    PR_BRANCH_CREATED="$pr_branch"
+    PR_BRANCH_PUSHED=false
     git -C "$ROOT_DIR" add flake.lock
     git -C "$ROOT_DIR" commit -m "chore(flake): update inputs in flake.lock"
     LOCK_DIRTY=false
     git -C "$ROOT_DIR" push -u origin "$pr_branch"
+    PR_BRANCH_PUSHED=true
     gh pr create \
       --base master \
       --head "$pr_branch" \
       --title "chore(flake): update inputs in flake.lock" \
       --body "On-demand flake.lock update verified locally via scripts/update_fleet."
     git -C "$ROOT_DIR" checkout master
+    PR_BRANCH_CREATED=""
   else
     info "Committing flake.lock and pushing to origin/master..."
     git -C "$ROOT_DIR" add flake.lock
