@@ -78,9 +78,15 @@ in {
         # Allow Web UI (80, 443) and SSH (22) only on trusted internal LAN (skylab + mgmt), emergency OOB rescue port, and Tailscale
         iifname {"${network.lanInterface}", "${network.vlans.skylab.interface}", "${network.oob.interface}", "tailscale0"} tcp dport {22, 80, 443} accept
 
+        # Allow mDNS (5353) multicast on Avahi-reflected VLANs before untrusted gateway-only drops
+        iifname {"${network.vlans.skylab.interface}", "${network.vlans.skynet.interface}", "${network.vlans.iot.interface}"} ip daddr 224.0.0.251 udp dport 5353 accept
+
         # Prevent untrusted interfaces from reaching router IPs outside their designated gateway
         iifname "${network.vlans.iot.interface}" ip daddr != "${network.vlans.iot.routerIp}" drop
         iifname "${network.vlans.skynet.interface}" ip daddr != "${network.vlans.skynet.routerIp}" drop
+
+        # Allow unicast mDNS (5353) to each VLAN's own gateway IP
+        iifname {"${network.vlans.skylab.interface}", "${network.vlans.skynet.interface}", "${network.vlans.iot.interface}"} udp dport 5353 accept
       '';
       extraForwardRules = ''
         # Allow all internal VLANs, management network, and Tailscale exit node to forward outbound to WAN (Internet)
@@ -97,8 +103,9 @@ in {
         # Allow trusted internal zones (skylab + mgmt) to route to Tailscale
         iifname {"${network.vlans.skylab.interface}", "${network.lanInterface}"} oifname "tailscale0" accept
 
-        # Allow Tailscale to access trusted internal zone (skylab)
+        # Allow Tailscale to access trusted internal zone (skylab) and the IoT printer only
         iifname "tailscale0" oifname "${network.vlans.skylab.interface}" accept
+        iifname "tailscale0" oifname "${network.vlans.iot.interface}" ip daddr 192.168.69.50 accept
       '';
     };
 

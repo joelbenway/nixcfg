@@ -68,6 +68,9 @@ in {
 
               # Static reservation for Zyxel AP
               "dhcp-host=80:ea:0b:4b:b2:bb,${network.ap.ip},zyxel-ap,infinite"
+
+              # Static reservation for Brother MFC-J1010DW printer on IoT VLAN
+              "dhcp-host=f0:a6:54:67:b1:56,192.168.69.50,infinite"
             ]
             ++ (lib.concatMap (vlan: [
                 "dhcp-range=tag:${vlan.interface},${vlan.subnet}.100,${vlan.subnet}.250,255.255.255.0,24h"
@@ -101,7 +104,8 @@ in {
               "server=/${config.tailscale.tailnet}/100.100.100.100"
               "server=/100.in-addr.arpa/100.100.100.100"
 
-              # Static DNS host records for trusted LAN infrastructure
+              # Static DNS host records for trusted LAN infrastructure and IoT printer
+              "host-record=printer.iot.home,printer.home,192.168.69.50"
             ]
             ++ (lib.mapAttrsToList (
                 name: host: "host-record=${name},${host.fqdn},${name}.home,${host.ip}"

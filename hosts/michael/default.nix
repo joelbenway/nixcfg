@@ -62,7 +62,7 @@ in {
 
   tailscale = {
     advertiseExitNode = true;
-    advertiseRoutes = ["192.168.77.0/24"];
+    advertiseRoutes = ["192.168.77.0/24" "192.168.69.50/32"];
   };
 
   firewall = {
@@ -100,6 +100,22 @@ in {
       network.vlans.iot.interface
     ];
     port = 3000;
+  };
+
+  services.avahi = {
+    enable = true;
+    openFirewall = false;
+    settings = {
+      server = {
+        allow-interfaces = [
+          network.vlans.skylab.interface
+          network.vlans.skynet.interface
+          network.vlans.iot.interface
+        ];
+        use-ipv6 = false;
+      };
+      reflector.enable-reflector = true;
+    };
   };
 
   services.vpn-gateway = {
