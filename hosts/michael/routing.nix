@@ -1,6 +1,10 @@
 # Copyright (c) Joel Benway
 # SPDX-License-Identifier: MIT
-{lib, ...}: let
+{
+  config,
+  lib,
+  ...
+}: let
   network = import ./network.nix;
   vlanList = builtins.attrValues network.vlans;
   allInternalInterfaces = [network.lanInterface network.oob.interface] ++ (map (v: v.interface) vlanList);
@@ -77,6 +81,9 @@ in {
 
         # Allow Web UI (80, 443) and SSH (22) only on trusted internal LAN (skylab + mgmt), emergency OOB rescue port, and Tailscale
         iifname {"${network.lanInterface}", "${network.vlans.skylab.interface}", "${network.oob.interface}", "tailscale0"} tcp dport {22, 80, 443} accept
+
+        # Allow direct peer-to-peer Tailscale WireGuard traffic from trusted internal interfaces (allowedUDPPorts is forced empty)
+        iifname {"${network.lanInterface}", "${network.vlans.skylab.interface}", "${network.oob.interface}"} udp dport ${toString config.services.tailscale.port} accept
 
         # Allow mDNS (5353) multicast on Avahi-reflected VLANs before untrusted gateway-only drops
         iifname {"${network.vlans.skylab.interface}", "${network.vlans.skynet.interface}", "${network.vlans.iot.interface}"} ip daddr 224.0.0.251 udp dport 5353 accept

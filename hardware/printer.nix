@@ -18,7 +18,7 @@
           name = "Brother_MFC_J1010DW";
           description = "Brother MFC-J1010DW";
           location = "Home (IoT VLAN)";
-          deviceUri = "ipp://printer.iot.home/ipp/print";
+          deviceUri = "ipp://192.168.69.50/ipp/print";
           model = "drv:///cupsfilters.drv/pwgrast.ppd";
         }
       ];
@@ -32,6 +32,6 @@
 
   environment.etc."sane.d/airscan.conf".text = ''
     [devices]
-    "Brother MFC-J1010DW" = http://printer.iot.home/eSCL
+    "Brother MFC-J1010DW" = http://192.168.69.50/eSCL
   '';
 }

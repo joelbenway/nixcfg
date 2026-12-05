@@ -5,6 +5,7 @@
   hostname,
   lib,
   modulesPath,
+  pkgs,
   ...
 }: let
   fleetNotifySubTokenFile = lib.custom.relativeToRoot "secrets/fleet-notify-sub.token.age";
@@ -85,9 +86,25 @@ in {
       ];
     };
 
+    # When connected to skylab (192.168.77.0/24), route the IoT printer via main instead of Tailscale table 52
+    networking.networkmanager.dispatcherScripts = lib.mkIf config.tailscale.acceptRoutes [
+      {
+        type = "basic";
+        source = pkgs.writeText "90-printer-lan-bypass" ''
+          if ${pkgs.iproute2}/bin/ip -4 addr show | ${pkgs.gnugrep}/bin/grep -q 'inet 192\.168\.77\.'; then
+            if ! ${pkgs.iproute2}/bin/ip -4 rule show | ${pkgs.gnugrep}/bin/grep -q '5260:.*to 192\.168\.69\.50 lookup main'; then
+              ${pkgs.iproute2}/bin/ip -4 rule add pref 5260 to 192.168.69.50/32 lookup main
+            fi
+          else
+            ${pkgs.iproute2}/bin/ip -4 rule del pref 5260 to 192.168.69.50/32 lookup main 2>/dev/null || true
+          fi
+        '';
+      }
+    ];
+
     tailscale = {
       acceptDns = true;
-      acceptRoutes = true;
+      acceptRoutes = lib.mkDefault true;
     };
 
     syncthing.enable = true;

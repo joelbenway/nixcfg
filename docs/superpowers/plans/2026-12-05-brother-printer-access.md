@@ -198,4 +198,4 @@ After deploying `michael` (and workstations):
 3. Verify live:
    - From `skylab`: `avahi-browse -rt _ipp._tcp` discovers the Brother, `lpstat -s` shows `Brother_MFC_J1010DW`, and `scanimage -L` finds the eSCL scanner.
    - From `skynet`: phones/laptops autodiscover the printer via AirPrint / IPP Everywhere.
-   - From `tailscale` (off-LAN or tethered): `ping 192.168.69.50`, `curl -I http://printer.iot.home/`, `lpstat -s`, and `scanimage -L` succeed while other `192.168.69.x` IPs remain unreachable.
+   - From `tailscale` (off-LAN or tethered): `ping 192.168.69.50`, `curl -I http://192.168.69.50/`, `lpstat -s`, and `scanimage -L` succeed while other `192.168.69.x` IPs remain unreachable. (Optional: add Split DNS for `iot.home` -> `michael` in Tailscale Admin Console if you also want `printer.iot.home` off-LAN without exit-node mode.)
