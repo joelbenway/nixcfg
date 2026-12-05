@@ -85,7 +85,10 @@ in {
       ];
     };
 
-    tailscale.acceptDns = true;
+    tailscale = {
+      acceptDns = true;
+      acceptRoutes = true;
+    };
 
     syncthing.enable = true;
 
