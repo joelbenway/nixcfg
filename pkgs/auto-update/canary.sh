@@ -30,16 +30,29 @@ fi
 if [ "$CHECK_DNS" = "true" ]; then
   echo "==> [Canary] Verifying local DNS resolution and upstream forwarders..."
   DNS_OK=false
+  LAST_DIG_RC=0
+  LAST_DIG_RES=""
+  LAST_GETENT_RC=0
+  LAST_GETENT_OUT=""
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    DNS_RES=$(dig @127.0.0.1 nixos.org +short +time=2 +tries=1 2>/dev/null || true)
-    if [ -n "$DNS_RES" ] && getent hosts nixos.org >/dev/null 2>&1; then
-      DNS_OK=true
-      break
+    LAST_DIG_RC=0
+    if LAST_DIG_RES=$(dig @127.0.0.1 nixos.org +short +time=2 +tries=1 2>&1); then
+      if [ -n "$LAST_DIG_RES" ]; then
+        LAST_GETENT_RC=0
+        if LAST_GETENT_OUT=$(getent hosts nixos.org 2>&1); then
+          DNS_OK=true
+          break
+        else
+          LAST_GETENT_RC=$?
+        fi
+      fi
+    else
+      LAST_DIG_RC=$?
     fi
     sleep 2
   done
   if [ "$DNS_OK" != true ]; then
-    echo "ERROR: Local DNS resolution or system hostname resolution (dig @127.0.0.1 and getent hosts nixos.org) failed on ${HOST_NAME}!" >&2
+    echo "ERROR: Local DNS resolution or system hostname resolution (dig @127.0.0.1 and getent hosts nixos.org) failed on ${HOST_NAME} (dig_rc=${LAST_DIG_RC}, dig_out=${LAST_DIG_RES:-empty}, getent_rc=${LAST_GETENT_RC}, getent_out=${LAST_GETENT_OUT:-empty})!" >&2
     exit 1
   fi
 else

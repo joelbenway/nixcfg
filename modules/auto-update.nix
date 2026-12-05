@@ -33,7 +33,7 @@
       bash
       bind.dnsutils
       coreutils
-      glibc.bin
+      getent
       systemd
     ];
     text = ''

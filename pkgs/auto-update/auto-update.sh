@@ -230,13 +230,18 @@ rollback() {
 if [ "${NEW_SYSTEM}" = "${PREV_SYSTEM}" ]; then
   echo "==> [Auto-Update] ${HOST_NAME} is already running target closure (${NEW_SYSTEM})."
 else
+  CANARY_BIN="${NEW_SYSTEM}/sw/bin/nixos-auto-update-canary"
+  if [ ! -x "$CANARY_BIN" ]; then
+    CANARY_BIN="nixos-auto-update-canary"
+  fi
+
   echo "==> [Auto-Update] Staging new configuration in RAM (test)..."
   if ! nixos-rebuild test --flake "${REPO_DIR}#${HOST_NAME}"; then
     rollback
   fi
 
   echo "==> [Auto-Update] Running canary verification suite..."
-  if ! nixos-auto-update-canary; then
+  if ! "$CANARY_BIN"; then
     rollback
   fi
 
@@ -245,7 +250,7 @@ else
     rollback
   fi
 
-  if ! nixos-auto-update-canary; then
+  if ! "$CANARY_BIN"; then
     rollback
   fi
   echo "==> [Auto-Update] Successfully switched ${HOST_NAME} to ${NEW_SYSTEM}."
