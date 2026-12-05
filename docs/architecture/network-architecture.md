@@ -115,6 +115,7 @@ The network is segregated into distinct broadcast domains to isolate untrusted a
 * **`192.168.1.1`**: `michael` Router Management Interface (`enp4s0`)
 * **`192.168.1.2`**: KeepLINK KP-9000 Smart Switch
 * **`192.168.1.3`**: Zyxel NWA130BE AP (Static DHCP lease keyed to MAC `80:ea:0b:4b:b2:bb`)
+* **`192.168.69.50`**: Brother MFC-J1010DW Printer/Scanner (`printer.iot.home`, static DHCP lease keyed to MAC `f0:a6:54:67:b1:56`)
 * **`192.168.77.1`**: `michael` Skylab Gateway Interface (`enp4s0.77`)
 * **`192.168.77.20`**: `zita` Homelab Storage & Service Server (`zita.skylab.home`)
 * **`192.168.99.1`**: `michael` Emergency OOB Rescue Interface (`enp5s0`)
@@ -177,6 +178,8 @@ IoT (VLAN 69)         -->  Skylab, Skynet, Mgmt         -->  DROP
 IoT (VLAN 69)         -->  Router Admin Ports           -->  DROP (Only Gateway IP)
 -----------------------------------------------------------------------------------
 Tailscale Overlay     -->  Skylab (VLAN 77)             -->  ACCEPT (Subnet Route)
+Tailscale Overlay     -->  IoT Printer (192.168.69.50)  -->  ACCEPT (/32 Subnet Route)
+Skylab/Skynet/IoT     <->  Avahi mDNS Reflector (5353)  -->  ACCEPT (Cross-VLAN Discovery)
 Tailscale Overlay     -->  WAN (Internet)               -->  ACCEPT (Exit Node)
 Tailscale Overlay     -->  DNS (Port 53)                -->  REDIRECT -> Local Pi-hole
 ```

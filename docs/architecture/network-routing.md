@@ -64,7 +64,7 @@ Traffic flowing across the 2.5GbE trunk (`enp4s0`) is segmented into distinct 80
 3. **IoT (VLAN 69 - Untrusted)**:
    * Outbound WAN internet only for device cloud connectivity.
    * Strictly quarantined from Skylab and the router's internal services.
-   * Specific mDNS reflection permitted via Avahi so trusted mobile devices on Skylab can cast media to smart speakers or Chromecasts.
+   * Avahi mDNS reflection runs on `michael` across `skylab` (`enp4s0.77`), `skynet` (`enp4s0.62`), and `iot` (`enp4s0.69`) so clients on `skylab` and `skynet` can autodiscover printers, scanners, and casting targets on `iot`.
 
 ---
 
