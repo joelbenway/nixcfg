@@ -6,6 +6,7 @@
   pkgs,
   ...
 }: let
+  fleetNetwork = import (lib.custom.relativeToRoot "data/network.nix");
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
   servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.authelia;
@@ -131,12 +132,13 @@
   renderSpecJson = builtins.toJSON {
     inherit runtimeDir instanceUnit renderedUsersPath renderedOidcPath;
     autheliaBin = "${cfg.package}/bin/authelia";
-    users = lib.mapAttrs (username: u: {
-      displayname = u.displayName;
-      inherit (u) email groups disabled;
-      passwordHashFile = toString u.passwordHashFile;
-    })
-    cfg.users;
+    users =
+      lib.mapAttrs (username: u: {
+        displayname = u.displayName;
+        inherit (u) email groups disabled;
+        passwordHashFile = toString u.passwordHashFile;
+      })
+      cfg.users;
     oidcClients = map (c:
       {
         client_id = c.clientId;
@@ -277,7 +279,7 @@
     notifier.filesystem.filename = "${cfg.dataDir}/notification.txt";
     session.cookies = [
       {
-        domain = "benway.me";
+        domain = cfg.cookieDomain;
         authelia_url = "https://${cfg.domain}";
         default_redirection_url = "https://${servicesCatalog.copyparty.domain}";
       }
@@ -303,6 +305,12 @@ in {
       type = lib.types.str;
       default = servicesCatalog.authelia.domain;
       description = "Public/LAN domain name under which Authelia is served.";
+    };
+
+    cookieDomain = lib.mkOption {
+      type = lib.types.str;
+      default = fleetNetwork.domain;
+      description = "Parent cookie domain shared across SSO-protected services.";
     };
 
     port = lib.mkOption {
@@ -475,9 +483,14 @@ in {
         lib.optional needsRender "${renderUnit}.service"
         ++ lib.optional (config ? age) "agenix.service";
       requires = lib.optional needsRender "${renderUnit}.service";
-      serviceConfig = lib.mkIf needsRender {
-        ReadOnlyPaths = [runtimeDir];
-      };
+      restartTriggers = lib.optional needsRender renderScript;
+      serviceConfig =
+        lib.optionalAttrs needsRender {
+          ReadOnlyPaths = [runtimeDir];
+        }
+        // lib.optionalAttrs (cfg.dataDir != "/var/lib/${instanceUnit}") {
+          ReadWritePaths = [cfg.dataDir];
+        };
     };
   };
 }

@@ -12,6 +12,7 @@
   cfg = config.forgejo;
   dataDirMountUnit = "${utils.escapeSystemdPath cfg.dataDir}.mount";
   useDockerRunner = cfg.runner.enable && lib.any (l: lib.hasInfix ":docker" l) cfg.runner.labels;
+  oidcScopeArgs = lib.escapeShellArgs (map (s: "--scopes=${s}") cfg.oidc.scopes);
 in {
   options.forgejo = {
     enable = lib.mkEnableOption "Forgejo self-hosted software forge and Actions runner";
@@ -123,9 +124,9 @@ in {
       };
 
       scopes = lib.mkOption {
-        type = lib.types.str;
-        default = "openid email profile groups";
-        description = "Space-separated OIDC scopes requested from Authelia";
+        type = with lib.types; coercedTo str (s: lib.filter (x: x != "") (lib.splitString " " s)) (listOf str);
+        default = ["openid" "email" "profile" "groups"];
+        description = "OIDC scopes requested from Authelia";
       };
 
       autoRegister = lib.mkOption {
@@ -334,15 +335,15 @@ in {
         set -euo pipefail
         config='${cfg.dataDir}/custom/conf/app.ini'
 
-        for i in $(seq 1 30); do
+        for i in $(seq 1 60); do
           if curl -fsS --max-time 3 '${cfg.oidc.autoDiscoverUrl}' >/dev/null 2>&1; then
             break
           fi
-          if [ "$i" -eq 30 ]; then
+          if [ "$i" -eq 60 ]; then
             echo "Timed out waiting for OIDC discovery URL ${cfg.oidc.autoDiscoverUrl}" >&2
             exit 1
           fi
-          sleep 2
+          sleep 3
         done
 
         SECRET="$(tr -d '\r\n' < '${toString cfg.oidc.clientSecretFile}')"
@@ -363,7 +364,7 @@ in {
             --key="${cfg.oidc.clientId}" \
             --secret="$SECRET" \
             --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" \
-            --scopes="${cfg.oidc.scopes}"
+            ${oidcScopeArgs}
         else
           ${pkgs.util-linux}/bin/runuser -u forgejo -- ${cfg.package}/bin/forgejo admin auth update-oauth \
             --config "$config" \
@@ -374,7 +375,7 @@ in {
             --key="${cfg.oidc.clientId}" \
             --secret="$SECRET" \
             --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" \
-            --scopes="${cfg.oidc.scopes}"
+            ${oidcScopeArgs}
         fi
       '';
     };
