@@ -83,7 +83,7 @@ Wrap nixpkgs `services.authelia.instances.<instanceName>` behind `options.authel
   - `instanceName`: `str`, default `"main"`.
   - `domain`: `str`, default `servicesCatalog.authelia.domain`.
   - `port`: `port`, default `ports.authelia.internal`.
-  - `dataDir`: `str`, default `"/var/lib/authelia-main"` (persisted via `impermanence.persistentServices` with `createUser = true` so the static `authelia-main` user owns its state directory and avoids `/var/lib/private`).
+  - `dataDir`: `str`, default `"/var/lib/authelia-main"` (persisted via `impermanence.persistentServices` with static `authelia-main` user/group ownership; add `ReadWritePaths` if overridden away from `/var/lib/${instanceUnit}`).
   - `secrets`: submodule with `jwtSecretFile`, `storageEncryptionKeyFile`, `sessionSecretFile`, and optional `oidcHmacSecretFile`, `oidcIssuerPrivateKeyFile`—wired directly to `services.authelia.instances.${cfg.instanceName}.secrets` (systemd `LoadCredential`).
   - `usersFile` (`nullOr path`) or declarative `users` list (`username`, `displayName`, `email`, `groups`, `passwordHashFile`):
     - Each user stores a pre-hashed Argon2id digest in `agenix` (`passwordHashFile`) or a single encrypted `authelia-users.yml.age` (`usersFile`).
@@ -158,15 +158,15 @@ Enforce `default_policy = "deny"` with domain-based rules (no IP-based exemption
 
 5. **Copyparty ([modules/copyparty.nix](../../modules/copyparty.nix))**
    - **Forward Auth + IdP Headers:**
-     - Caddy applies `forward_auth 127.0.0.1:9091` (`copy_headers Remote-User Remote-Groups Remote-Email Remote-Name`) and injects an `X-Idp-Key` header loaded from `agenix` (`environmentFile` on Caddy).
+     - Caddy applies `forward_auth 127.0.0.1:9091` (`copy_headers Remote-User Remote-Groups Remote-Email Remote-Name`) and injects an `X-Idp-Key` header inside `reverse_proxy 127.0.0.1:3920 { header_up X-Idp-Key {env.COPYPARTY_IDP_KEY} }` (extending `renderCaddyBody` in `hosts/zita/default.nix` for `reverse_proxy` subdirectives and using `systemd.services.caddy.serviceConfig.EnvironmentFile` list or a merged env file since nixpkgs `services.caddy.environmentFile` accepts a single path).
      - Inside `containers.copyparty` (which already binds `127.0.0.1:3920` with `rproxy = 1` and `xff-src = "127.0.0.1,::1"`), set `idp-h-usr = "remote-user"`, `idp-h-grp = "remote-groups"`, and `idp-h-key` (bind-mounted read-only from `agenix`, matching the existing `passwordBindMounts` pattern) so localhost processes cannot spoof `Remote-User`.
-     - Map volume ACLs in `modules/copyparty.nix` to Authelia usernames/groups (`/${u}`, `/public`, `/media` write access for `mediaWriters`).
+     - Populate `copyparty.users` and map volume ACLs in `modules/copyparty.nix` to Authelia usernames/groups (`/${u}`, `/public`, `/media` write access for `mediaWriters`).
      - If WebDAV/`rclone` access is needed later, add a dedicated Authelia `bypass` rule or separate WebDAV path using Copyparty's native credentials.
 
 6. **Jellyfin ([modules/jellyfin.nix](../../modules/jellyfin.nix))**
    - **Native OIDC via `jellyfin-plugin-sso`:**
      - Configure Authelia OIDC client `jellyfin` (`redirect_uris = ["https://jellyfin.benway.me/sso/OID/redirect/authelia"]`, `token_endpoint_auth_method = "client_secret_post"`, `authorization_policy = "one_factor"`).
-     - Install `SSO-Auth` (`jellyfin-plugin-sso`) in Jellyfin for web browser SSO, while keeping native Jellyfin accounts / Quick Connect active for TV, mobile, and casting clients (which break under Caddy `forward_auth`).
+     - Install `SSO-Auth` (`jellyfin-plugin-sso`) in Jellyfin for web browser SSO (rendering `SSO-Auth.xml` with the OIDC client secret at runtime via `agenix`, never in `/nix/store`), while keeping native Jellyfin accounts / Quick Connect active for TV, mobile, and casting clients (which break under Caddy `forward_auth`).
 
 7. **ntfy ([modules/notify.nix](../../modules/notify.nix))**
    - **No Authelia integration:** Retain `auth-default-access = "deny-all"` and least-privilege bearer tokens (`fleet-pub`, `fleet-sub`, `joel`). Both `https://notify.benway.me` and `https://zita.<tailnet>:2587` must remain exempt from `forward_auth` so `fleet-notify`, `fleet-notify-desktop`, Beszel webhooks, and the Android `ntfy` app remain operational.
@@ -179,10 +179,10 @@ Enforce `default_policy = "deny"` with domain-based rules (no IP-based exemption
 ## Rollout & Verification Plan
 
 ### Phase 1: Core Authelia & Split DNS
-1. Generate `agenix` secrets on `zita`: `authelia-jwt-secret.age`, `authelia-storage-key.age`, `authelia-session-secret.age`, `authelia-oidc-hmac.age`, `authelia-oidc-issuer-key.age`, and `authelia-users.yml.age` (Argon2id hashes).
+1. Generate `agenix` secrets in `secrets/` (`authelia-jwt-secret.age`, `authelia-storage-key.age`, `authelia-session-secret.age`, `authelia-oidc-hmac.age`, `authelia-oidc-issuer-key.age`, and `joel-authelia.hash.age` containing only the `$argon2id$...` digest), update `secrets/agenix-rules.nix`, push `nixos-secrets`, and update the submodule pointer in `nixcfg`.
 2. Add `authelia` to `data/ports.nix` (`9091`/`9092`) and `data/services.nix` (`auth.benway.me`), implement `modules/authelia.nix`, and wire `hosts/zita/default.nix` (adding optional `forwardAuth` / `tailscaleMode` support to `renderCaddyBody`, defaulted off/unchanged for existing services).
-3. Add Tailscale Split DNS (`benway.me -> 192.168.77.1`) in Tailscale Admin Console and verify `nix flake check` + host builds (`zita`, `michael`, workstations).
-4. Verify `https://auth.benway.me` login, WebAuthn key/passkey enrollment in hardened Firefox on `francis`, and TOTP backup enrollment—with no existing services altered yet.
+3. Deploy `michael` first so Pi-hole/dnsmasq publishes `cname=auth.benway.me,zita.skylab.home`, add Tailscale Split DNS (`benway.me -> 192.168.77.1`) in Tailscale Admin Console, and verify `nix flake check` + host builds (`zita`, `michael`, workstations).
+4. Deploy `zita` and verify `https://auth.benway.me` login, WebAuthn key/passkey enrollment in hardened Firefox on `francis`, and TOTP backup enrollment—with no existing services altered yet.
 
 ### Phase 2: Forgejo Testbed (Pilot Service)
 Use `forgejo` (`git.benway.me`) as the sole pilot service to validate OIDC, `two_factor` policy, and single-origin Tailscale redirects end-to-end before touching any other service:
@@ -195,7 +195,7 @@ Use `forgejo` (`git.benway.me`) as the sole pilot service to validate OIDC, `two
 
 ### Phase 3: Remaining Services Rollout
 Roll out the remaining services incrementally once the Forgejo testbed has soaked cleanly:
-1. **Caddy `forward_auth` & Tailscale redirects:** Enable `tailscaleMode = "redirect"` for the remaining browser services in `data/services.nix`; enable `forward_auth` on `vault.benway.me/admin*` (verifying Bitwarden Firefox extension sync still works while `/admin` requires 2FA) and `files.benway.me` (verifying `Remote-User` login and `idp-h-key` spoofing protection against direct `curl -H "Remote-User: joel" http://127.0.0.1:3920`).
-2. **Actual Budget:** Update `modules/actual.nix` `preStart` + `openId` config, complete first OIDC login as `joel`, verify budget decryption and `Cross-Origin-Resource-Policy`.
+1. **Caddy `forward_auth` & Tailscale redirects:** Update `renderCaddyBody` in `hosts/zita/default.nix` to support `reverse_proxy` subdirectives (`header_up`) and a Caddy `EnvironmentFile` list, enable `tailscaleMode = "redirect"` for the remaining browser services in `data/services.nix`, and enable `forward_auth` on `vault.benway.me/admin*` (verifying Bitwarden Firefox extension sync still works while `/admin` requires 2FA) and `files.benway.me` (verifying `Remote-User` login and `idp-h-key` spoofing protection against direct `curl -H "Remote-User: joel" http://127.0.0.1:3920`).
+2. **Actual Budget:** Update `modules/actual.nix` `preStart` + `openId` config, verify how existing `password`-initialized `account.sqlite` transitions to `openid` without orphaning budget ownership, complete OIDC login as `joel`, and verify budget decryption and `Cross-Origin-Resource-Policy`.
 3. **Beszel Hub:** Configure PocketBase OIDC provider with `USER_CREATION=true`, verify browser SSO on `metrics.benway.me`, and verify `beszel-query` / Hermes continues authenticating with `beszel-hermes.env`.
-4. **Vaultwarden & Jellyfin:** Enable `SSO_ENABLED=true` on Vaultwarden (verify OIDC + master password unlock) and `jellyfin-plugin-sso` on Jellyfin (verify web SSO + native mobile/TV client playback).
+4. **Vaultwarden & Jellyfin:** Verify `SSO_*` support in the pinned `pkgs.vaultwarden` version and enable `SSO_ENABLED=true` atomically with `tailscaleMode = "redirect"` on Vaultwarden (verify OIDC + master password unlock), and enable `jellyfin-plugin-sso` on Jellyfin with runtime-rendered `SSO-Auth.xml` (verify web SSO + native mobile/TV client playback).

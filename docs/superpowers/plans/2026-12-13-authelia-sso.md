@@ -21,9 +21,10 @@
 
 ## Review Focus
 
-- **Systemd sandboxing vs. `/run/authelia-main`:** Nixpkgs `services.authelia.instances.<name>` applies systemd hardening (`ProtectSystem`, `PrivateUsers`, `DynamicUser` unless overridden). Using `impermanence.persistentServices."authelia-main"` with `createUser = true` sets a static `authelia-main` user (`DynamicUser = false`, `PrivateUsers = false`), and adding `ReadOnlyPaths = ["/run/authelia-main"]` ensures Authelia can read rendered `users.yml` and `oidc-clients.yml`.
-- **Forgejo `forgejo-admin-init` regression:** Currently `modules/forgejo.nix:214-215` runs `UPDATE user SET login_type = 0, login_source = 0` on `joel` every service start. Once `forgejo.oidc.enable = true`, `forgejo-admin-init` must preserve OIDC-linked `login_type`/`login_source` rather than resetting `joel` back to native password auth.
-- **OIDC discovery boot race on `zita`:** `forgejo-oidc-init.service` queries `https://auth.benway.me/.well-known/openid-configuration` (via `caddy` -> `authelia-main`). Order it `after = ["forgejo.service" "authelia-main.service" "caddy.service"]` and poll/retry until the discovery endpoint returns HTTP 200 before calling `forgejo admin auth add-oauth` / `update-oauth`.
+- **Systemd sandboxing vs. `/run/authelia-main`:** Nixpkgs `services.authelia.instances.<name>` creates the static `authelia-main` user/group and sets `StateDirectory = "authelia-main"` alongside `ProtectSystem = "strict"` and `PrivateUsers = true`. Registering `impermanence.persistentServices."authelia-main"` with `user = "authelia-main"`, `group = "authelia-main"`, and `mode = "0700"` persists state under `/persist`, while `ReadOnlyPaths = ["/run/authelia-main"]` (plus `restartTriggers = [renderScript]`) lets Authelia read rendered `users.yml` and `oidc-clients.yml` (`0440 root:authelia-main`) and ensures live `nixos-rebuild switch` updates to users or OIDC clients re-render and restart Authelia.
+- **Forgejo `forgejo-admin-init` regression:** Currently `modules/forgejo.nix` runs `UPDATE user SET login_type = 0, login_source = 0` on `joel` every service start. Once `forgejo.oidc.enable = true`, `forgejo-admin-init` must preserve OIDC-linked `login_type`/`login_source` rather than resetting `joel` back to native password auth.
+- **OIDC discovery boot & ACME race on `zita`:** `forgejo-oidc-init.service` queries `https://auth.benway.me/.well-known/openid-configuration` (via `michael` DNS -> `caddy` -> `authelia-main`). Order it `after = ["forgejo.service" "authelia-main.service" "caddy.service"]`, deploy `michael` before `zita` so Pi-hole resolves `auth.benway.me`, and poll/retry up to 180s (`60 * 3s`) to allow cold-start Cloudflare DNS-01 ACME issuance (`propagation_delay 15s`) before calling `forgejo admin auth add-oauth` / `update-oauth`.
+- **Forgejo OIDC `--scopes` serialization:** Forgejo's `urfave/cli` `--scopes` flag is a `StringSliceFlag` — passing `"openid email profile groups"` as a single argument stores `["openid email profile groups"]` and causes `goth` to append a duplicate `openid`. Split whitespace-delimited scopes or accept a list and pass repeated `--scopes=<scope>` arguments.
 - **Single OIDC secret source of truth:** Generate one plaintext secret (`secrets/forgejo-oidc.secret.age`) per client; Forgejo reads it plaintext for `add-oauth`, while `authelia-main-render.service` hashes it with `authelia crypto hash generate pbkdf2` into `/run/authelia-main/oidc-clients.yml` loaded via `settingsFiles`.
 
 ---
@@ -129,10 +130,12 @@ In `config = lib.mkIf cfg.enable`:
   ```nix
   impermanence.persistentServices."authelia-${cfg.instanceName}" = {
     directory = cfg.dataDir;
-    createUser = true;
-    description = "Authelia SSO identity provider service user";
+    user = instanceUnit;
+    group = instanceUnit;
+    mode = "0700";
   };
   ```
+  *(Nixpkgs `services.authelia.instances` already creates the static system user/group and sets `StateDirectory`; add `ReadWritePaths = [cfg.dataDir]` if `cfg.dataDir` is customized away from `/var/lib/${instanceUnit}`.)*
 - Configure `services.authelia.instances.${cfg.instanceName}`:
   - `enable = true; inherit (cfg) package;`
   - `secrets` mapped from `cfg.secrets` (using `lib.optionalAttrs` for OIDC fields when `cfg.oidc.enable`).
@@ -147,12 +150,13 @@ In `config = lib.mkIf cfg.enable`:
     - `authentication_backend.file = { path = if cfg.users != {} then "/run/authelia-${cfg.instanceName}/users.yml" else cfg.usersFile; watch = false; password.algorithm = "argon2"; };`
     - `storage.local.path = "${cfg.dataDir}/db.sqlite3";`
     - `notifier.filesystem.filename = "${cfg.dataDir}/notification.txt";`
-    - `session.cookies = [{ domain = "benway.me"; authelia_url = "https://${cfg.domain}"; default_redirection_url = "https://files.benway.me"; }];`
+    - `session.cookies = [{ domain = fleetNetwork.domain; authelia_url = "https://${cfg.domain}"; default_redirection_url = "https://${servicesCatalog.copyparty.domain}"; }];`
     - `access_control = { default_policy = cfg.accessControl.defaultPolicy; rules = cfg.accessControl.rules; };`
 - Order `systemd.services."authelia-${cfg.instanceName}"`:
   - `after = ["authelia-${cfg.instanceName}-render.service"] ++ lib.optional (config ? age) "agenix.service";`
   - `requires = ["authelia-${cfg.instanceName}-render.service"];`
-  - `serviceConfig.ReadOnlyPaths = ["/run/authelia-${cfg.instanceName}"];`
+  - `restartTriggers = lib.optional needsRender renderScript;`
+  - `serviceConfig.ReadOnlyPaths = ["/run/authelia-${cfg.instanceName}"];` (plus `ReadWritePaths = [cfg.dataDir]` when `cfg.dataDir != "/var/lib/${instanceUnit}"`).
 - Publish bookmark under `firefox.publishedBookmarks.Services`:
   `{ name = "authelia"; tags = ["authelia" "sso" "services"]; url = "https://${cfg.domain}"; }`
 
@@ -253,7 +257,7 @@ Add under `options.forgejo`:
 - `oidc.clientId` (`str`, default `"forgejo"`)
 - `oidc.clientSecretFile` (`nullOr path`, default `null`)
 - `oidc.autoDiscoverUrl` (`str`, default `"https://${servicesCatalog.authelia.domain}/.well-known/openid-configuration"`)
-- `oidc.scopes` (`str`, default `"openid email profile groups"`)
+- `oidc.scopes` (`coercedTo str` / `listOf str`, default `["openid" "email" "profile" "groups"]`)
 - `oidc.autoRegister` (`bool`, default `true`)
 
 Add assertion when `cfg.oidc.enable`: `cfg.oidc.clientSecretFile != null`.
@@ -281,11 +285,11 @@ Create `systemd.services.forgejo-oidc-init = lib.mkIf cfg.oidc.enable`:
 - `after = ["forgejo.service" "forgejo-admin-init.service" "authelia-main.service" "caddy.service"] ++ lib.optional (config ? age) "agenix.service";`
 - `wants = ["forgejo.service" "authelia-main.service" "caddy.service"];`
 - Script logic:
-  1. Wait up to 30 attempts (2s each) for `${cfg.oidc.autoDiscoverUrl}` to return HTTP 200 via `curl -fsS`.
+  1. Wait up to 60 attempts (3s each, 180s total) for `${cfg.oidc.autoDiscoverUrl}` to return HTTP 200 via `curl -fsS` (accommodates cold-start Cloudflare DNS-01 ACME issuance for `auth.benway.me`).
   2. Read `SECRET="$(tr -d '\r\n' < '${cfg.oidc.clientSecretFile}')"`.
   3. Query `runuser -u forgejo -- sqlite3 '${cfg.dataDir}/data/forgejo.db' "SELECT id FROM login_source WHERE name = '${cfg.oidc.providerName}' LIMIT 1;"`.
-  4. If empty, run `forgejo admin auth add-oauth --provider=openidConnect --name="${cfg.oidc.providerName}" --key="${cfg.oidc.clientId}" --secret="$SECRET" --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" --scopes="${cfg.oidc.scopes}"`.
-  5. If present, run `forgejo admin auth update-oauth --id="$AUTH_ID" ...` so client secret or discovery URL updates apply declaratively.
+  4. If empty, run `forgejo admin auth add-oauth --provider=openidConnect --name="${cfg.oidc.providerName}" --key="${cfg.oidc.clientId}" --secret="$SECRET" --auto-discover-url="${cfg.oidc.autoDiscoverUrl}"` with repeated `--scopes=<scope>` flags (so Forgejo stores a JSON array of individual scopes rather than a single space-joined string).
+  5. If present, run `forgejo admin auth update-oauth --id="$AUTH_ID" ...` so client secret, discovery URL, or scope updates apply declaratively.
 
 - [ ] **Step 4: Enable `forgejo.oidc` in `hosts/zita/default.nix`**
 
@@ -326,15 +330,16 @@ git commit -m "feat(forgejo): integrate Authelia OIDC pilot"
 
 ## Post-Deployment & Live Verification Checklist (Phase 1 -> Phase 2)
 
-1. **Generate `agenix` secrets** (encrypted for `zita` and `joel` in `secrets/`):
+1. **Generate and commit `agenix` secrets** (encrypted for `zita` and `admins` in `secrets/`, updating `secrets/agenix-rules.nix`, pushing the `nixos-secrets` submodule, and updating the submodule commit pointer in `nixcfg` before merging to `master`):
    - Random high-entropy strings (`openssl rand -hex 32`): `authelia-jwt.secret.age`, `authelia-storage.key.age`, `authelia-session.secret.age`, `authelia-oidc-hmac.secret.age`, `forgejo-oidc.secret.age`.
    - RSA-4096 PEM private key (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096`): `authelia-oidc-issuer.key.age`.
-   - Argon2id hash (`nix run nixpkgs#authelia -- crypto hash generate argon2 --variant argon2id`): `joel-authelia.hash.age`.
-2. **Tailscale Split DNS:** In Tailscale Admin Console (`https://login.tailscale.com/admin/dns`), add Split DNS for `benway.me` pointing to `192.168.77.1` (`michael`).
-3. **Phase 1 verification (`zita` deployed):**
+   - Argon2id hash (`nix run nixpkgs#authelia -- crypto hash generate argon2 --variant argon2id`): `joel-authelia.hash.age`. Store **only** the `$argon2id$...` digest value (strip any `Digest: ` prefix or prompts; `authelia-main-render` rejects files not starting with `$argon2`).
+2. **Deploy `michael` first (DNS prerequisite):** Rebuild and switch `michael` so Pi-hole/dnsmasq publishes `cname=auth.benway.me,zita.skylab.home` from `data/services.nix` before `zita` runs `forgejo-oidc-init`.
+3. **Configure Tailscale Split DNS:** In Tailscale Admin Console (`https://login.tailscale.com/admin/dns`), add Split DNS for `benway.me` pointing to `192.168.77.1` (`michael`).
+4. **Deploy `zita` and run Phase 1 verification:**
    - `systemctl status authelia-main authelia-main-render` is active.
    - `https://auth.benway.me` loads over `skylab` and remotely over Tailscale; `joel` logs in and enrolls a WebAuthn passkey/security key in hardened Firefox on `francis` plus a TOTP backup in Vaultwarden.
-4. **Phase 2 verification (`forgejo` pilot):**
+5. **Phase 2 verification (`forgejo` pilot):**
    - `systemctl status forgejo-oidc-init` succeeded; `https://zita.gentoo-humboldt.ts.net:3002` returns HTTP 302 to `https://git.benway.me`.
    - `https://git.benway.me` "Sign in with authelia" completes 2FA SSO and logs into `joel`.
    - `git clone` / `git push` over SSH (`ssh://git@git.benway.me:2220/...`), HTTPS PAT git operations, and a `forgejo-runner` CI workflow continue working without interruption.
