@@ -37,6 +37,10 @@ let
       internal = 8080;
       tailscale = 8081;
     };
+    authelia = {
+      internal = 9091;
+      tailscale = 9092;
+    };
 
     # Fleet & Infrastructure Services
     binaryCache = {
