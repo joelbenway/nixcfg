@@ -90,9 +90,60 @@ in {
         description = "Runner labels for Forgejo Actions";
       };
     };
+
+    oidc = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Enable OpenID Connect SSO authentication via Authelia";
+      };
+
+      providerName = lib.mkOption {
+        type = lib.types.str;
+        default = "authelia";
+        description = "Authentication source name shown on the Forgejo login page";
+      };
+
+      clientId = lib.mkOption {
+        type = lib.types.str;
+        default = "forgejo";
+        description = "OIDC client ID registered in Authelia";
+      };
+
+      clientSecretFile = lib.mkOption {
+        type = with lib.types; nullOr (either path str);
+        default = null;
+        description = "Path to file containing plaintext OIDC client secret matching Authelia";
+      };
+
+      autoDiscoverUrl = lib.mkOption {
+        type = lib.types.str;
+        default = "https://${servicesCatalog.authelia.domain}/.well-known/openid-configuration";
+        description = "OIDC auto-discovery endpoint URL";
+      };
+
+      scopes = lib.mkOption {
+        type = lib.types.str;
+        default = "openid email profile groups";
+        description = "Space-separated OIDC scopes requested from Authelia";
+      };
+
+      autoRegister = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Automatically register new users signing in through OIDC";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = !cfg.oidc.enable || (cfg.oidc.clientSecretFile != null);
+        message = "forgejo.oidc.clientSecretFile must be set when forgejo.oidc.enable is true.";
+      }
+    ];
+
     # 1. Forgejo Web & Git Service
     services.forgejo = {
       enable = true;
@@ -146,6 +197,13 @@ in {
 
         session = {
           COOKIE_SECURE = true;
+        };
+
+        oauth2_client = lib.mkIf cfg.oidc.enable {
+          ENABLE_AUTO_REGISTRATION = cfg.oidc.autoRegister;
+          ACCOUNT_LINKING = "auto";
+          USERNAME = "preferred_username";
+          UPDATE_AVATAR = false;
         };
       };
     };
@@ -210,15 +268,27 @@ in {
             --random-password
         fi
 
-        # Ensure user is site admin with native internal authentication before setting password
-        ${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
-          "UPDATE user SET login_type = 0, login_source = 0, is_admin = 1 WHERE name = '${cfg.admin.username}';" 2>/dev/null || true
+        # Preserve OIDC-linked login_type/login_source once OIDC is enabled; otherwise enforce local password auth
+        ${
+          if cfg.oidc.enable
+          then ''
+            ${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
+              "UPDATE user SET is_admin = 1 WHERE name = '${cfg.admin.username}';" 2>/dev/null || true
+          ''
+          else ''
+            ${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
+              "UPDATE user SET login_type = 0, login_source = 0, is_admin = 1 WHERE name = '${cfg.admin.username}';" 2>/dev/null || true
+          ''
+        }
 
         # Clean up obsolete PAM login source if present
         ${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
           "DELETE FROM login_source WHERE type = 4;" 2>/dev/null || true
 
-        if [ -s '${cfg.admin.passwordFile}' ]; then
+        LOGIN_TYPE=$(${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
+          "SELECT login_type FROM user WHERE name = '${cfg.admin.username}' LIMIT 1;" 2>/dev/null || echo "0")
+
+        if [ "$LOGIN_TYPE" = "0" ] && [ -s '${cfg.admin.passwordFile}' ]; then
           PASS="$(tr -d '\r\n' < '${cfg.admin.passwordFile}')"
           ${pkgs.util-linux}/bin/runuser -u forgejo -- ${cfg.package}/bin/forgejo admin user change-password \
             --config "$config" \
@@ -229,6 +299,83 @@ in {
 
         ${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
           "UPDATE user SET must_change_password = 0 WHERE name = '${cfg.admin.username}';" 2>/dev/null || true
+      '';
+    };
+
+    systemd.services.forgejo-oidc-init = lib.mkIf cfg.oidc.enable {
+      description = "Provision Authelia OIDC authentication source in Forgejo";
+      wantedBy = ["multi-user.target"];
+      after =
+        [
+          "forgejo.service"
+          "forgejo-admin-init.service"
+          "authelia-main.service"
+          "caddy.service"
+        ]
+        ++ lib.optional (config ? age) "agenix.service";
+      wants = [
+        "forgejo.service"
+        "authelia-main.service"
+        "caddy.service"
+      ];
+      partOf = ["forgejo.service"];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      path = with pkgs; [
+        cfg.package
+        coreutils
+        curl
+        sqlite
+        util-linux
+      ];
+      script = ''
+        set -euo pipefail
+        config='${cfg.dataDir}/custom/conf/app.ini'
+
+        for i in $(seq 1 30); do
+          if curl -fsS --max-time 3 '${cfg.oidc.autoDiscoverUrl}' >/dev/null 2>&1; then
+            break
+          fi
+          if [ "$i" -eq 30 ]; then
+            echo "Timed out waiting for OIDC discovery URL ${cfg.oidc.autoDiscoverUrl}" >&2
+            exit 1
+          fi
+          sleep 2
+        done
+
+        SECRET="$(tr -d '\r\n' < '${toString cfg.oidc.clientSecretFile}')"
+        if [ -z "$SECRET" ]; then
+          echo "Forgejo OIDC clientSecretFile is empty" >&2
+          exit 1
+        fi
+
+        AUTH_ID=$(${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
+          "SELECT id FROM login_source WHERE name = '${cfg.oidc.providerName}' LIMIT 1;" 2>/dev/null || true)
+
+        if [ -z "$AUTH_ID" ]; then
+          ${pkgs.util-linux}/bin/runuser -u forgejo -- ${cfg.package}/bin/forgejo admin auth add-oauth \
+            --config "$config" \
+            --work-path '${cfg.dataDir}' \
+            --provider=openidConnect \
+            --name="${cfg.oidc.providerName}" \
+            --key="${cfg.oidc.clientId}" \
+            --secret="$SECRET" \
+            --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" \
+            --scopes="${cfg.oidc.scopes}"
+        else
+          ${pkgs.util-linux}/bin/runuser -u forgejo -- ${cfg.package}/bin/forgejo admin auth update-oauth \
+            --config "$config" \
+            --work-path '${cfg.dataDir}' \
+            --id="$AUTH_ID" \
+            --provider=openidConnect \
+            --name="${cfg.oidc.providerName}" \
+            --key="${cfg.oidc.clientId}" \
+            --secret="$SECRET" \
+            --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" \
+            --scopes="${cfg.oidc.scopes}"
+        fi
       '';
     };
 
