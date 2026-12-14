@@ -247,7 +247,7 @@ git commit -m "feat(zita): wire authelia instance and Caddy tailscale redirect s
 - Modify: `hosts/zita/default.nix:218-221`
 
 **Interfaces:**
-- Adds `forgejo.oidc` option block (`enable`, `providerName`, `clientId`, `clientSecretFile`, `autoDiscoverUrl`, `scopes`, `autoRegister`), preserves OIDC-linked users in `forgejo-admin-init`, and provisions the `authelia` OAuth source idempotently via `forgejo-oidc-init.service`.
+- Adds `forgejo.oidc` option block (`enable`, `providerName`, `clientId`, `clientSecretFile`, `autoDiscoverUrl`, `scopes`, `autoRegister`, `skipLocal2fa`), preserves OIDC-linked users in `forgejo-admin-init`, and provisions the `authelia` OAuth source idempotently via `forgejo-oidc-init.service`.
 
 - [ ] **Step 1: Add `options.forgejo.oidc` to `modules/forgejo.nix`**
 
@@ -259,6 +259,7 @@ Add under `options.forgejo`:
 - `oidc.autoDiscoverUrl` (`str`, default `"https://${servicesCatalog.authelia.domain}/.well-known/openid-configuration"`)
 - `oidc.scopes` (`coercedTo str` / `listOf str`, default `["openid" "email" "profile" "groups"]`)
 - `oidc.autoRegister` (`bool`, default `true`)
+- `oidc.skipLocal2fa` (`bool`, default `true`)
 
 Add assertion when `cfg.oidc.enable`: `cfg.oidc.clientSecretFile != null`.
 
@@ -288,8 +289,8 @@ Create `systemd.services.forgejo-oidc-init = lib.mkIf cfg.oidc.enable`:
   1. Wait up to 60 attempts (3s each, 180s total) for `${cfg.oidc.autoDiscoverUrl}` to return HTTP 200 via `curl -fsS` (accommodates cold-start Cloudflare DNS-01 ACME issuance for `auth.benway.me`).
   2. Read `SECRET="$(tr -d '\r\n' < '${cfg.oidc.clientSecretFile}')"`.
   3. Query `runuser -u forgejo -- sqlite3 '${cfg.dataDir}/data/forgejo.db' "SELECT id FROM login_source WHERE name = '${cfg.oidc.providerName}' LIMIT 1;"`.
-  4. If empty, run `forgejo admin auth add-oauth --provider=openidConnect --name="${cfg.oidc.providerName}" --key="${cfg.oidc.clientId}" --secret="$SECRET" --auto-discover-url="${cfg.oidc.autoDiscoverUrl}"` with repeated `--scopes=<scope>` flags (so Forgejo stores a JSON array of individual scopes rather than a single space-joined string).
-  5. If present, run `forgejo admin auth update-oauth --id="$AUTH_ID" ...` so client secret, discovery URL, or scope updates apply declaratively.
+  4. If empty, run `forgejo admin auth add-oauth --provider=openidConnect --name="${cfg.oidc.providerName}" --key="${cfg.oidc.clientId}" --secret="$SECRET" --auto-discover-url="${cfg.oidc.autoDiscoverUrl}"` with `--skip-local-2fa` (when `skipLocal2fa = true`) and repeated `--scopes=<scope>` flags (so Forgejo trusts Authelia's 2FA without re-prompting for Forgejo-local 2FA and stores a JSON array of individual scopes rather than a single space-joined string).
+  5. If present, run `forgejo admin auth update-oauth --id="$AUTH_ID" ...` so client secret, discovery URL, `--skip-local-2fa`, or scope updates apply declaratively.
 
 - [ ] **Step 4: Enable `forgejo.oidc` in `hosts/zita/default.nix`**
 

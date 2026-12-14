@@ -130,9 +130,9 @@ Enforce `default_policy = "deny"` with domain-based rules (no IP-based exemption
 ### Per-Service Specification
 
 1. **Forgejo ([modules/forgejo.nix](../../modules/forgejo.nix))**
-   - **Authelia OIDC Client:** `client_id = "forgejo"`, `authorization_policy = "two_factor"`, `require_pkce = true`, `pkce_challenge_method = "S256"`, `redirect_uris = ["https://git.benway.me/user/oauth2/authelia/callback"]`, `scopes = ["openid" "email" "profile" "groups"]`.
+   - **Authelia OIDC Client:** `client_id = "forgejo"`, `authorization_policy = "two_factor"`, `consent_mode = "implicit"`, `require_pkce = true`, `pkce_challenge_method = "S256"`, `redirect_uris = ["https://git.benway.me/user/oauth2/authelia/callback"]`, `scopes = ["openid" "email" "profile" "groups"]`.
    - **Module updates:**
-     - Add an idempotent OIDC auth-source provisioning step reading the plaintext client secret from `agenix` and running `forgejo admin auth add-oauth --provider=openidConnect --name=authelia ... --auto-discover-url=https://auth.benway.me/.well-known/openid-configuration`.
+     - Add an idempotent OIDC auth-source provisioning step reading the plaintext client secret from `agenix` and running `forgejo admin auth add-oauth --provider=openidConnect --name=authelia ... --auto-discover-url=https://auth.benway.me/.well-known/openid-configuration --skip-local-2fa`.
      - Guard or remove the `UPDATE user SET login_type = 0, login_source = 0` statement in `forgejo-admin-init` ([modules/forgejo.nix](../../modules/forgejo.nix#L213-L215)) once `joel` is linked to Authelia so restarts do not revert `joel` back to local password auth.
      - Keep `forgejo-runner` targeting `http://127.0.0.1:3001` and Git SSH on port `2220`.
 

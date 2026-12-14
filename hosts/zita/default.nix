@@ -345,6 +345,7 @@ in {
           clientSecretFile = config.age.secrets.forgejo-oidc-secret.path;
           authorizationPolicy = "two_factor";
           redirectUris = ["https://${servicesCatalog.forgejo.domain}/user/oauth2/authelia/callback"];
+          extraConfig.consent_mode = "implicit";
         }
       ];
     };

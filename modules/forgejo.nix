@@ -12,7 +12,10 @@
   cfg = config.forgejo;
   dataDirMountUnit = "${utils.escapeSystemdPath cfg.dataDir}.mount";
   useDockerRunner = cfg.runner.enable && lib.any (l: lib.hasInfix ":docker" l) cfg.runner.labels;
-  oidcScopeArgs = lib.escapeShellArgs (map (s: "--scopes=${s}") cfg.oidc.scopes);
+  oidcAuthArgs = lib.escapeShellArgs (
+    lib.optional cfg.oidc.skipLocal2fa "--skip-local-2fa"
+    ++ map (s: "--scopes=${s}") cfg.oidc.scopes
+  );
 in {
   options.forgejo = {
     enable = lib.mkEnableOption "Forgejo self-hosted software forge and Actions runner";
@@ -133,6 +136,12 @@ in {
         type = lib.types.bool;
         default = true;
         description = "Automatically register new users signing in through OIDC";
+      };
+
+      skipLocal2fa = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Skip Forgejo local 2FA prompts for users authenticated via OIDC";
       };
     };
   };
@@ -364,7 +373,7 @@ in {
             --key="${cfg.oidc.clientId}" \
             --secret="$SECRET" \
             --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" \
-            ${oidcScopeArgs}
+            ${oidcAuthArgs}
         else
           ${pkgs.util-linux}/bin/runuser -u forgejo -- ${cfg.package}/bin/forgejo admin auth update-oauth \
             --config "$config" \
@@ -375,7 +384,7 @@ in {
             --key="${cfg.oidc.clientId}" \
             --secret="$SECRET" \
             --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" \
-            ${oidcScopeArgs}
+            ${oidcAuthArgs}
         fi
       '';
     };
