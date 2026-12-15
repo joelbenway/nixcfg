@@ -13,17 +13,63 @@
   servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   serviceList = builtins.attrValues servicesCatalog;
   defaultRedirectSvc = lib.findFirst (s: s.defaultTailscaleRedirect or false) servicesCatalog.copyparty serviceList;
+  renderForwardAuthLines = svc: let
+    fa = svc.forwardAuth or {};
+    enabled = fa.enable or false;
+    paths = fa.paths or ["*"];
+    copyHeaders = fa.copyHeaders or ["Remote-User" "Remote-Groups" "Remote-Email" "Remote-Name"];
+    useMatcher = paths != ["*"];
+    matcherLines = lib.optionals useMatcher [
+      "@authelia_paths {"
+      "  path ${lib.concatStringsSep " " paths}"
+      "}"
+    ];
+    targetArg =
+      if useMatcher
+      then " @authelia_paths"
+      else "";
+  in
+    lib.optionals enabled (
+      matcherLines
+      ++ [
+        "forward_auth${targetArg} 127.0.0.1:${toString ports.authelia.internal} {"
+        "  uri /api/authz/forward-auth"
+        "  copy_headers ${lib.concatStringsSep " " copyHeaders}"
+        "}"
+      ]
+    );
   renderCaddyBody = svc: let
     extraLines = lib.filter (line: line != "") (lib.splitString "\n" (svc.extraCaddyConfig or ""));
+    authLines = renderForwardAuthLines svc;
   in
     lib.concatStringsSep "\n" (
-      (map (line: "  ${line}") extraLines)
+      (map (line: "  ${line}") (authLines ++ extraLines))
       ++ ["  reverse_proxy 127.0.0.1:${toString svc.internalPort}"]
     );
+  renderTailscaleCaddyBody = svc:
+    if (svc.tailscaleMode or "proxy") == "redirect"
+    then "  redir https://${svc.domain}{uri} 302"
+    else renderCaddyBody svc;
+  autheliaJwtSecret = lib.custom.relativeToRoot "secrets/authelia-jwt.secret.age";
+  autheliaStorageKeySecret = lib.custom.relativeToRoot "secrets/authelia-storage.key.age";
+  autheliaSessionSecret = lib.custom.relativeToRoot "secrets/authelia-session.secret.age";
+  autheliaOidcHmacSecret = lib.custom.relativeToRoot "secrets/authelia-oidc-hmac.secret.age";
+  autheliaOidcIssuerKeySecret = lib.custom.relativeToRoot "secrets/authelia-oidc-issuer.key.age";
+  joelAutheliaHashSecret = lib.custom.relativeToRoot "secrets/joel-authelia.hash.age";
+  forgejoOidcSecret = lib.custom.relativeToRoot "secrets/forgejo-oidc.secret.age";
   beszelHubKeySecret = lib.custom.relativeToRoot "secrets/beszel-hub-key.age";
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
   beszelHermesEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hermes.env.age";
   ntfyServerEnvSecret = lib.custom.relativeToRoot "secrets/ntfy-server.env.age";
+  hasAutheliaCoreSecrets =
+    builtins.pathExists autheliaJwtSecret
+    && builtins.pathExists autheliaStorageKeySecret
+    && builtins.pathExists autheliaSessionSecret
+    && builtins.pathExists joelAutheliaHashSecret;
+  hasAutheliaOidcSecrets =
+    builtins.pathExists autheliaOidcHmacSecret
+    && builtins.pathExists autheliaOidcIssuerKeySecret;
+  hasForgejoOidcSecret = builtins.pathExists forgejoOidcSecret;
   hasBeszelHubKey = builtins.pathExists beszelHubKeySecret;
   hasBeszelHubEnv = builtins.pathExists beszelHubEnvSecret;
   hasBeszelHermesEnv = builtins.pathExists beszelHermesEnvSecret;
@@ -112,6 +158,61 @@ in {
         mode = "400";
         owner = "ntfy-sh";
         group = "ntfy-sh";
+      };
+    }
+    // lib.optionalAttrs hasAutheliaCoreSecrets {
+      authelia-jwt-secret = {
+        file = autheliaJwtSecret;
+        name = "authelia-jwt.secret";
+        mode = "400";
+        owner = "authelia-main";
+        group = "authelia-main";
+      };
+      authelia-storage-key = {
+        file = autheliaStorageKeySecret;
+        name = "authelia-storage.key";
+        mode = "400";
+        owner = "authelia-main";
+        group = "authelia-main";
+      };
+      authelia-session-secret = {
+        file = autheliaSessionSecret;
+        name = "authelia-session.secret";
+        mode = "400";
+        owner = "authelia-main";
+        group = "authelia-main";
+      };
+      joel-authelia-hash = {
+        file = joelAutheliaHashSecret;
+        name = "joel-authelia.hash";
+        mode = "400";
+        owner = "root";
+        group = "root";
+      };
+    }
+    // lib.optionalAttrs hasAutheliaOidcSecrets {
+      authelia-oidc-hmac = {
+        file = autheliaOidcHmacSecret;
+        name = "authelia-oidc-hmac.secret";
+        mode = "400";
+        owner = "authelia-main";
+        group = "authelia-main";
+      };
+      authelia-oidc-issuer-key = {
+        file = autheliaOidcIssuerKeySecret;
+        name = "authelia-oidc-issuer.key";
+        mode = "400";
+        owner = "authelia-main";
+        group = "authelia-main";
+      };
+    }
+    // lib.optionalAttrs hasForgejoOidcSecret {
+      forgejo-oidc-secret = {
+        file = forgejoOidcSecret;
+        name = "forgejo-oidc.secret";
+        mode = "440";
+        owner = "root";
+        group = "forgejo";
       };
     }; # age.secrets
 
@@ -215,9 +316,57 @@ in {
 
   podman.enable = true;
 
+  authelia = lib.mkIf hasAutheliaCoreSecrets {
+    enable = true;
+    secrets =
+      {
+        jwtSecretFile = config.age.secrets.authelia-jwt-secret.path;
+        storageEncryptionKeyFile = config.age.secrets.authelia-storage-key.path;
+        sessionSecretFile = config.age.secrets.authelia-session-secret.path;
+      }
+      // lib.optionalAttrs hasAutheliaOidcSecrets {
+        oidcHmacSecretFile = config.age.secrets.authelia-oidc-hmac.path;
+        oidcIssuerPrivateKeyFile = config.age.secrets.authelia-oidc-issuer-key.path;
+      };
+    users = {
+      joel = {
+        displayName = "Joel Benway";
+        email = "joel@benway.me";
+        groups = ["admins" "users"];
+        passwordHashFile = config.age.secrets.joel-authelia-hash.path;
+      };
+    };
+    oidc = lib.mkIf hasAutheliaOidcSecrets {
+      enable = true;
+      clients = lib.optionals hasForgejoOidcSecret [
+        {
+          clientId = "forgejo";
+          clientName = "Forgejo";
+          clientSecretFile = config.age.secrets.forgejo-oidc-secret.path;
+          authorizationPolicy = "two_factor";
+          redirectUris = ["https://${servicesCatalog.forgejo.domain}/user/oauth2/authelia/callback"];
+          extraConfig.consent_mode = "implicit";
+        }
+      ];
+    };
+    accessControl = {
+      defaultPolicy = "deny";
+      rules = [
+        {
+          domain = servicesCatalog.forgejo.domain;
+          policy = "two_factor";
+        }
+      ];
+    };
+  };
+
   forgejo = {
     enable = true;
     admin.passwordFile = config.age.secrets.joel-passphrase.path;
+    oidc = lib.mkIf (hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasForgejoOidcSecret) {
+      enable = true;
+      clientSecretFile = config.age.secrets.forgejo-oidc-secret.path;
+    };
   };
 
   vaultwarden = {
@@ -238,12 +387,14 @@ in {
         "https://${servicesCatalog.ntfy.domain}"
         "https://zita.${config.tailscale.tailnet}:${toString ports.ntfy.tailscale}"
       ];
-      onFailureUnits = [
-        "caddy"
-        "beszel-hub"
-        "vaultwarden"
-        "forgejo"
-      ];
+      onFailureUnits =
+        [
+          "caddy"
+          "beszel-hub"
+          "vaultwarden"
+          "forgejo"
+        ]
+        ++ lib.optional hasAutheliaCoreSecrets "authelia-main";
     };
   };
 
@@ -360,7 +511,7 @@ in {
 
       ${lib.concatMapStringsSep "\n" (svc: ''
           ${hostname}.${config.tailscale.tailnet}:${toString svc.tailscalePort} {
-          ${renderCaddyBody svc}
+          ${renderTailscaleCaddyBody svc}
           }
         '')
         serviceList}
@@ -453,7 +604,8 @@ in {
         "vaultwarden"
         "beszel-hub"
       ]
-      ++ lib.optional hasNtfyServerEnv "ntfy-sh";
+      ++ lib.optional hasNtfyServerEnv "ntfy-sh"
+      ++ lib.optional hasAutheliaCoreSecrets "authelia-main";
     # Zita uses initrd SSH unlock from Michael (no TPM 2.0); let Michael unlock Zita on scheduled reboots
     reboot = {
       enable = true;

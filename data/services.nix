@@ -27,6 +27,7 @@ in {
     domain = "git.${network.domain}";
     internalPort = ports.forgejo.internal;
     tailscalePort = ports.forgejo.tailscale;
+    tailscaleMode = "redirect";
   };
   vaultwarden = {
     domain = "vault.${network.domain}";
@@ -42,5 +43,11 @@ in {
     domain = "notify.${network.domain}";
     internalPort = ports.ntfy.internal;
     tailscalePort = ports.ntfy.tailscale;
+  };
+  authelia = {
+    domain = "auth.${network.domain}";
+    internalPort = ports.authelia.internal;
+    tailscalePort = ports.authelia.tailscale;
+    tailscaleMode = "redirect";
   };
 }
