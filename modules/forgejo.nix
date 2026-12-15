@@ -386,6 +386,10 @@ in {
             --auto-discover-url="${cfg.oidc.autoDiscoverUrl}" \
             ${oidcAuthArgs}
         fi
+
+        # Forgejo's `update-oauth` CLI ignores `--skip-local-2fa`, so enforce SkipLocalTwoFA in SQLite
+        ${pkgs.util-linux}/bin/runuser -u forgejo -- ${pkgs.sqlite}/bin/sqlite3 '${cfg.dataDir}/data/forgejo.db' \
+          "UPDATE login_source SET cfg = json_set(cfg, '\$.SkipLocalTwoFA', json('${lib.boolToString cfg.oidc.skipLocal2fa}')) WHERE name = '${cfg.oidc.providerName}';"
       '';
     };
 
