@@ -8,6 +8,7 @@
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
   servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.vaultwarden;
+  oidcDeps = lib.custom.oidcServiceDeps config cfg.oidc.enable;
 in {
   options.vaultwarden = {
     enable = lib.mkEnableOption "Vaultwarden password manager";
@@ -125,13 +126,9 @@ in {
         };
     };
 
-    systemd.services.vaultwarden = lib.mkIf cfg.oidc.enable {
-      after =
-        ["caddy.service"]
-        ++ lib.optional (config.authelia.enable or false) "authelia-main.service";
-      wants =
-        ["caddy.service"]
-        ++ lib.optional (config.authelia.enable or false) "authelia-main.service";
+    systemd.services.vaultwarden = lib.mkIf (oidcDeps != []) {
+      after = oidcDeps;
+      wants = oidcDeps;
     };
 
     # Impermanence: persist Vaultwarden data and order service after bind mount

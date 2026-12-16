@@ -529,6 +529,7 @@ in {
             pkceChallengeMethod = "S256";
             redirectUris = ["https://${servicesCatalog.vaultwarden.domain}/identity/connect/oidc-signin"];
             scopes = ["openid" "profile" "email" "offline_access"];
+            grantTypes = ["authorization_code" "refresh_token"];
             extraConfig.consent_mode = "implicit";
           }
         ]
@@ -554,6 +555,7 @@ in {
         }
         {
           domain = servicesCatalog.vaultwarden.domain;
+          subject = ["group:admins"];
           policy = "two_factor";
         }
         {

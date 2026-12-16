@@ -9,6 +9,7 @@
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
   servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.jellyfin;
+  oidcDeps = lib.custom.oidcServiceDeps config cfg.oidc.enable;
   ssoSpecJson = builtins.toJSON {
     configDir = toString cfg.configDir;
     pluginDir = "${cfg.oidc.package}/share/jellyfin-plugin-sso";
@@ -364,11 +365,10 @@ in {
     systemd.services.jellyfin = {
       after =
         lib.optional (config ? age) "agenix.service"
-        ++ lib.optionals cfg.oidc.enable (
-          ["caddy.service"]
-          ++ lib.optional (config.authelia.enable or false) "authelia-main.service"
-        );
-      wants = lib.optional (cfg.oidc.enable && (config ? age)) "agenix.service";
+        ++ oidcDeps;
+      wants =
+        lib.optional (cfg.oidc.enable && (config ? age)) "agenix.service"
+        ++ oidcDeps;
       restartTriggers = lib.optionals cfg.oidc.enable [cfg.oidc.package ssoInitScript];
       preStart = lib.mkBefore (
         ''
