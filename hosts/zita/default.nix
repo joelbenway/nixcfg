@@ -15,7 +15,7 @@
   defaultRedirectSvc = lib.findFirst (s: s.defaultTailscaleRedirect or false) servicesCatalog.copyparty serviceList;
   renderForwardAuthLines = svc: let
     fa = svc.forwardAuth or {};
-    enabled = fa.enable or false;
+    enabled = hasAutheliaCoreSecrets && (fa.enable or false);
     paths = fa.paths or ["*"];
     copyHeaders = fa.copyHeaders or ["Remote-User" "Remote-Groups" "Remote-Email" "Remote-Name"];
     useMatcher = paths != ["*"];
@@ -41,11 +41,18 @@
   renderCaddyBody = svc: let
     extraLines = lib.filter (line: line != "") (lib.splitString "\n" (svc.extraCaddyConfig or ""));
     authLines = renderForwardAuthLines svc;
+    proxyHeaders = svc.reverseProxyHeaders or [];
+    proxyLines =
+      if proxyHeaders == []
+      then ["reverse_proxy 127.0.0.1:${toString svc.internalPort}"]
+      else
+        [
+          "reverse_proxy 127.0.0.1:${toString svc.internalPort} {"
+        ]
+        ++ map (header: "  header_up ${header}") proxyHeaders
+        ++ ["}"];
   in
-    lib.concatStringsSep "\n" (
-      (map (line: "  ${line}") (authLines ++ extraLines))
-      ++ ["  reverse_proxy 127.0.0.1:${toString svc.internalPort}"]
-    );
+    lib.concatStringsSep "\n" (map (line: "  ${line}") (authLines ++ extraLines ++ proxyLines));
   renderTailscaleCaddyBody = svc:
     if (svc.tailscaleMode or "proxy") == "redirect"
     then "  redir https://${svc.domain}{uri} 302"
@@ -56,6 +63,7 @@
   autheliaOidcHmacSecret = lib.custom.relativeToRoot "secrets/authelia-oidc-hmac.secret.age";
   autheliaOidcIssuerKeySecret = lib.custom.relativeToRoot "secrets/authelia-oidc-issuer.key.age";
   joelAutheliaHashSecret = lib.custom.relativeToRoot "secrets/joel-authelia.hash.age";
+  katyAutheliaHashSecret = lib.custom.relativeToRoot "secrets/katy-authelia.hash.age";
   forgejoOidcSecret = lib.custom.relativeToRoot "secrets/forgejo-oidc.secret.age";
   beszelHubKeySecret = lib.custom.relativeToRoot "secrets/beszel-hub-key.age";
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
@@ -69,11 +77,13 @@
   hasAutheliaOidcSecrets =
     builtins.pathExists autheliaOidcHmacSecret
     && builtins.pathExists autheliaOidcIssuerKeySecret;
+  hasKatyAutheliaHash = builtins.pathExists katyAutheliaHashSecret;
   hasForgejoOidcSecret = builtins.pathExists forgejoOidcSecret;
   hasBeszelHubKey = builtins.pathExists beszelHubKeySecret;
   hasBeszelHubEnv = builtins.pathExists beszelHubEnvSecret;
   hasBeszelHermesEnv = builtins.pathExists beszelHermesEnvSecret;
   hasNtfyServerEnv = builtins.pathExists ntfyServerEnvSecret;
+  extraCaddyEnvFiles = [];
 in {
   imports = [
     (modulesPath + "/installer/scan/not-detected.nix")
@@ -206,6 +216,15 @@ in {
         group = "authelia-main";
       };
     }
+    // lib.optionalAttrs hasKatyAutheliaHash {
+      katy-authelia-hash = {
+        file = katyAutheliaHashSecret;
+        name = "katy-authelia.hash";
+        mode = "400";
+        owner = "root";
+        group = "root";
+      };
+    }
     // lib.optionalAttrs hasForgejoOidcSecret {
       forgejo-oidc-secret = {
         file = forgejoOidcSecret;
@@ -328,14 +347,23 @@ in {
         oidcHmacSecretFile = config.age.secrets.authelia-oidc-hmac.path;
         oidcIssuerPrivateKeyFile = config.age.secrets.authelia-oidc-issuer-key.path;
       };
-    users = {
-      joel = {
-        displayName = "Joel Benway";
-        email = "joel@benway.me";
-        groups = ["admins" "users"];
-        passwordHashFile = config.age.secrets.joel-authelia-hash.path;
+    users =
+      {
+        joel = {
+          displayName = "Joel Benway";
+          email = "joel@benway.me";
+          groups = ["admins" "users"];
+          passwordHashFile = config.age.secrets.joel-authelia-hash.path;
+        };
+      }
+      // lib.optionalAttrs hasKatyAutheliaHash {
+        katy = {
+          displayName = "Katy Benway";
+          email = "katy@benway.me";
+          groups = ["users"];
+          passwordHashFile = config.age.secrets.katy-authelia-hash.path;
+        };
       };
-    };
     oidc = lib.mkIf hasAutheliaOidcSecrets {
       enable = true;
       clients = lib.optionals hasForgejoOidcSecret [
@@ -354,6 +382,14 @@ in {
       rules = [
         {
           domain = servicesCatalog.forgejo.domain;
+          policy = "two_factor";
+        }
+        {
+          domain = servicesCatalog.vaultwarden.domain;
+          policy = "two_factor";
+        }
+        {
+          domain = servicesCatalog.copyparty.domain;
           policy = "two_factor";
         }
       ];
@@ -525,6 +561,7 @@ in {
   systemd.services.caddy = {
     after = ["tailscaled-set.service"];
     wants = ["tailscaled-set.service"];
+    serviceConfig.EnvironmentFile = lib.mkIf (extraCaddyEnvFiles != []) (lib.mkAfter extraCaddyEnvFiles);
   };
 
   boot = {
