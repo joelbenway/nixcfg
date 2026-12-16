@@ -81,6 +81,8 @@
   forgejoOidcSecret = lib.custom.relativeToRoot "secrets/forgejo-oidc.secret.age";
   actualOidcSecret = lib.custom.relativeToRoot "secrets/actual-oidc.secret.age";
   actualOidcEnv = lib.custom.relativeToRoot "secrets/actual-oidc.env.age";
+  vaultwardenOidcSecret = lib.custom.relativeToRoot "secrets/vaultwarden-oidc.secret.age";
+  vaultwardenOidcEnv = lib.custom.relativeToRoot "secrets/vaultwarden-oidc.env.age";
   beszelOidcSecret = lib.custom.relativeToRoot "secrets/beszel-oidc.secret.age";
   beszelHubKeySecret = lib.custom.relativeToRoot "secrets/beszel-hub-key.age";
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
@@ -102,6 +104,10 @@
     builtins.pathExists actualOidcSecret
     && builtins.pathExists actualOidcEnv;
   actualOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasActualOidcSecrets;
+  hasVaultwardenOidcSecrets =
+    builtins.pathExists vaultwardenOidcSecret
+    && builtins.pathExists vaultwardenOidcEnv;
+  vaultwardenOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasVaultwardenOidcSecrets;
   hasBeszelOidcSecret = builtins.pathExists beszelOidcSecret;
   beszelOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasBeszelOidcSecret;
   hasBeszelHubKey = builtins.pathExists beszelHubKeySecret;
@@ -277,6 +283,22 @@ in {
         mode = "0400";
         owner = "root";
         group = "root";
+      };
+    }
+    // lib.optionalAttrs hasVaultwardenOidcSecrets {
+      vaultwarden-oidc-secret = {
+        file = vaultwardenOidcSecret;
+        name = "vaultwarden-oidc.secret";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+      vaultwarden-oidc-env = {
+        file = vaultwardenOidcEnv;
+        name = "vaultwarden-oidc.env";
+        mode = "0400";
+        owner = "vaultwarden";
+        group = "vaultwarden";
       };
     }
     // lib.optionalAttrs hasBeszelOidcSecret {
@@ -480,6 +502,19 @@ in {
             scopes = ["openid" "email" "profile"];
             extraConfig.consent_mode = "implicit";
           }
+        ]
+        ++ lib.optionals vaultwardenOidcEnabled [
+          {
+            clientId = "vaultwarden";
+            clientName = "Vaultwarden";
+            clientSecretFile = config.age.secrets.vaultwarden-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            requirePkce = true;
+            pkceChallengeMethod = "S256";
+            redirectUris = ["https://${servicesCatalog.vaultwarden.domain}/identity/connect/oidc-signin"];
+            scopes = ["openid" "profile" "email" "offline_access"];
+            extraConfig.consent_mode = "implicit";
+          }
         ];
     };
     accessControl = {
@@ -513,6 +548,10 @@ in {
   vaultwarden = {
     enable = true;
     environmentFile = config.age.secrets.vaultwarden-env.path;
+    oidc = lib.mkIf vaultwardenOidcEnabled {
+      enable = true;
+      clientSecretEnvFile = config.age.secrets.vaultwarden-oidc-env.path;
+    };
   };
 
   notify = {
