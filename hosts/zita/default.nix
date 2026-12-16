@@ -79,6 +79,8 @@
   joelAutheliaHashSecret = lib.custom.relativeToRoot "secrets/joel-authelia.hash.age";
   katyAutheliaHashSecret = lib.custom.relativeToRoot "secrets/katy-authelia.hash.age";
   forgejoOidcSecret = lib.custom.relativeToRoot "secrets/forgejo-oidc.secret.age";
+  actualOidcSecret = lib.custom.relativeToRoot "secrets/actual-oidc.secret.age";
+  actualOidcEnv = lib.custom.relativeToRoot "secrets/actual-oidc.env.age";
   beszelHubKeySecret = lib.custom.relativeToRoot "secrets/beszel-hub-key.age";
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
   beszelHermesEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hermes.env.age";
@@ -95,6 +97,10 @@
     && builtins.pathExists autheliaOidcIssuerKeySecret;
   hasKatyAutheliaHash = builtins.pathExists katyAutheliaHashSecret;
   hasForgejoOidcSecret = builtins.pathExists forgejoOidcSecret;
+  hasActualOidcSecrets =
+    builtins.pathExists actualOidcSecret
+    && builtins.pathExists actualOidcEnv;
+  actualOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasActualOidcSecrets;
   hasBeszelHubKey = builtins.pathExists beszelHubKeySecret;
   hasBeszelHubEnv = builtins.pathExists beszelHubEnvSecret;
   hasBeszelHermesEnv = builtins.pathExists beszelHermesEnvSecret;
@@ -254,6 +260,22 @@ in {
         group = "forgejo";
       };
     }
+    // lib.optionalAttrs hasActualOidcSecrets {
+      actual-oidc-secret = {
+        file = actualOidcSecret;
+        name = "actual-oidc.secret";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+      actual-oidc-env = {
+        file = actualOidcEnv;
+        name = "actual-oidc.env";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+    }
     // lib.optionalAttrs hasCopypartyIdpSecrets {
       copyparty-idp-header = {
         file = copypartyIdpHeaderSecret;
@@ -363,6 +385,10 @@ in {
   actual = {
     enable = true;
     hostname = "127.0.0.1";
+    oidc = lib.mkIf actualOidcEnabled {
+      enable = true;
+      clientSecretEnvFile = config.age.secrets.actual-oidc-env.path;
+    };
   }; # actual
 
   jellyfin = {
@@ -408,16 +434,28 @@ in {
       };
     oidc = lib.mkIf hasAutheliaOidcSecrets {
       enable = true;
-      clients = lib.optionals hasForgejoOidcSecret [
-        {
-          clientId = "forgejo";
-          clientName = "Forgejo";
-          clientSecretFile = config.age.secrets.forgejo-oidc-secret.path;
-          authorizationPolicy = "two_factor";
-          redirectUris = ["https://${servicesCatalog.forgejo.domain}/user/oauth2/authelia/callback"];
-          extraConfig.consent_mode = "implicit";
-        }
-      ];
+      clients =
+        lib.optionals hasForgejoOidcSecret [
+          {
+            clientId = "forgejo";
+            clientName = "Forgejo";
+            clientSecretFile = config.age.secrets.forgejo-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            redirectUris = ["https://${servicesCatalog.forgejo.domain}/user/oauth2/authelia/callback"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ]
+        ++ lib.optionals actualOidcEnabled [
+          {
+            clientId = "actual";
+            clientName = "Actual Budget";
+            clientSecretFile = config.age.secrets.actual-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            redirectUris = ["https://${servicesCatalog.actual.domain}/openid/callback"];
+            scopes = ["openid" "profile" "groups" "email"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ];
     };
     accessControl = {
       defaultPolicy = "deny";
