@@ -10,7 +10,21 @@
 }: let
   fleetNetwork = import (lib.custom.relativeToRoot "data/network.nix");
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
-  servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
+  rawServicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
+  servicesCatalog =
+    rawServicesCatalog
+    // {
+      copyparty =
+        rawServicesCatalog.copyparty
+        // {
+          forwardAuth =
+            (rawServicesCatalog.copyparty.forwardAuth or {})
+            // {
+              enable = copypartyIdpEnabled && ((rawServicesCatalog.copyparty.forwardAuth or {}).enable or false);
+            };
+          reverseProxyHeaders = lib.optional copypartyIdpEnabled "{$COPYPARTY_IDP_HEADER} 1";
+        };
+    };
   serviceList = builtins.attrValues servicesCatalog;
   defaultRedirectSvc = lib.findFirst (s: s.defaultTailscaleRedirect or false) servicesCatalog.copyparty serviceList;
   renderForwardAuthLines = svc: let
@@ -69,6 +83,8 @@
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
   beszelHermesEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hermes.env.age";
   ntfyServerEnvSecret = lib.custom.relativeToRoot "secrets/ntfy-server.env.age";
+  copypartyIdpHeaderSecret = lib.custom.relativeToRoot "secrets/copyparty-idp-header.age";
+  copypartyIdpEnvSecret = lib.custom.relativeToRoot "secrets/copyparty-idp-env.age";
   hasAutheliaCoreSecrets =
     builtins.pathExists autheliaJwtSecret
     && builtins.pathExists autheliaStorageKeySecret
@@ -83,7 +99,11 @@
   hasBeszelHubEnv = builtins.pathExists beszelHubEnvSecret;
   hasBeszelHermesEnv = builtins.pathExists beszelHermesEnvSecret;
   hasNtfyServerEnv = builtins.pathExists ntfyServerEnvSecret;
-  extraCaddyEnvFiles = [];
+  hasCopypartyIdpSecrets =
+    builtins.pathExists copypartyIdpHeaderSecret
+    && builtins.pathExists copypartyIdpEnvSecret;
+  copypartyIdpEnabled = hasAutheliaCoreSecrets && hasCopypartyIdpSecrets;
+  extraCaddyEnvFiles = lib.optional copypartyIdpEnabled config.age.secrets.copyparty-idp-env.path;
 in {
   imports = [
     (modulesPath + "/installer/scan/not-detected.nix")
@@ -233,6 +253,22 @@ in {
         owner = "root";
         group = "forgejo";
       };
+    }
+    // lib.optionalAttrs hasCopypartyIdpSecrets {
+      copyparty-idp-header = {
+        file = copypartyIdpHeaderSecret;
+        name = "copyparty-idp-header";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+      copyparty-idp-env = {
+        file = copypartyIdpEnvSecret;
+        name = "copyparty-idp-env";
+        mode = "0440";
+        owner = "root";
+        group = "caddy";
+      };
     }; # age.secrets
 
   impermanence.directories = [
@@ -316,7 +352,13 @@ in {
   # Samba Configuration (shares auto-derived from data/shares.nix)
   samba.enable = true;
 
-  copyparty.enable = true;
+  copyparty = {
+    enable = true;
+    idp = lib.mkIf copypartyIdpEnabled {
+      enable = true;
+      keyHeaderFile = config.age.secrets.copyparty-idp-header.path;
+    };
+  };
 
   actual = {
     enable = true;

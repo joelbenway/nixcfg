@@ -10,6 +10,7 @@ in {
     tailscalePort = ports.copyparty.tailscale;
     defaultTailscaleRedirect = true;
     tailscaleMode = "redirect";
+    forwardAuth.enable = true;
   };
   actual = {
     domain = "budget.${network.domain}";
