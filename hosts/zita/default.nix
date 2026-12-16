@@ -81,6 +81,7 @@
   forgejoOidcSecret = lib.custom.relativeToRoot "secrets/forgejo-oidc.secret.age";
   actualOidcSecret = lib.custom.relativeToRoot "secrets/actual-oidc.secret.age";
   actualOidcEnv = lib.custom.relativeToRoot "secrets/actual-oidc.env.age";
+  beszelOidcSecret = lib.custom.relativeToRoot "secrets/beszel-oidc.secret.age";
   beszelHubKeySecret = lib.custom.relativeToRoot "secrets/beszel-hub-key.age";
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
   beszelHermesEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hermes.env.age";
@@ -101,6 +102,8 @@
     builtins.pathExists actualOidcSecret
     && builtins.pathExists actualOidcEnv;
   actualOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasActualOidcSecrets;
+  hasBeszelOidcSecret = builtins.pathExists beszelOidcSecret;
+  beszelOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasBeszelOidcSecret;
   hasBeszelHubKey = builtins.pathExists beszelHubKeySecret;
   hasBeszelHubEnv = builtins.pathExists beszelHubEnvSecret;
   hasBeszelHermesEnv = builtins.pathExists beszelHermesEnvSecret;
@@ -272,6 +275,15 @@ in {
         file = actualOidcEnv;
         name = "actual-oidc.env";
         mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+    }
+    // lib.optionalAttrs hasBeszelOidcSecret {
+      beszel-oidc-secret = {
+        file = beszelOidcSecret;
+        name = "beszel-oidc.secret";
+        mode = "400";
         owner = "root";
         group = "root";
       };
@@ -455,6 +467,19 @@ in {
             scopes = ["openid" "profile" "groups" "email"];
             extraConfig.consent_mode = "implicit";
           }
+        ]
+        ++ lib.optionals beszelOidcEnabled [
+          {
+            clientId = "beszel";
+            clientName = "Beszel Hub";
+            clientSecretFile = config.age.secrets.beszel-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            requirePkce = true;
+            pkceChallengeMethod = "S256";
+            redirectUris = ["https://${servicesCatalog.beszel.domain}/api/oauth2-redirect"];
+            scopes = ["openid" "email" "profile"];
+            extraConfig.consent_mode = "implicit";
+          }
         ];
     };
     accessControl = {
@@ -538,6 +563,7 @@ in {
         if hasBeszelHermesEnv
         then config.age.secrets.beszel-hermes-env.path
         else null;
+      oidc.enable = lib.mkIf beszelOidcEnabled true;
       systems = [
         {
           name = "zita";
