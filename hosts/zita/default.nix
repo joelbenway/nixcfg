@@ -84,6 +84,7 @@
   vaultwardenOidcSecret = lib.custom.relativeToRoot "secrets/vaultwarden-oidc.secret.age";
   vaultwardenOidcEnv = lib.custom.relativeToRoot "secrets/vaultwarden-oidc.env.age";
   beszelOidcSecret = lib.custom.relativeToRoot "secrets/beszel-oidc.secret.age";
+  jellyfinOidcSecret = lib.custom.relativeToRoot "secrets/jellyfin-oidc.secret.age";
   beszelHubKeySecret = lib.custom.relativeToRoot "secrets/beszel-hub-key.age";
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
   beszelHermesEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hermes.env.age";
@@ -110,6 +111,8 @@
   vaultwardenOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasVaultwardenOidcSecrets;
   hasBeszelOidcSecret = builtins.pathExists beszelOidcSecret;
   beszelOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasBeszelOidcSecret;
+  hasJellyfinOidcSecret = builtins.pathExists jellyfinOidcSecret;
+  jellyfinOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasJellyfinOidcSecret;
   hasBeszelHubKey = builtins.pathExists beszelHubKeySecret;
   hasBeszelHubEnv = builtins.pathExists beszelHubEnvSecret;
   hasBeszelHermesEnv = builtins.pathExists beszelHermesEnvSecret;
@@ -310,6 +313,15 @@ in {
         group = "root";
       };
     }
+    // lib.optionalAttrs hasJellyfinOidcSecret {
+      jellyfin-oidc-secret = {
+        file = jellyfinOidcSecret;
+        name = "jellyfin-oidc.secret";
+        mode = "0440";
+        owner = "root";
+        group = "jellyfin";
+      };
+    }
     // lib.optionalAttrs hasCopypartyIdpSecrets {
       copyparty-idp-header = {
         file = copypartyIdpHeaderSecret;
@@ -433,6 +445,10 @@ in {
       type = "nvenc";
       device = "/dev/dri/renderD128";
     };
+    oidc = lib.mkIf jellyfinOidcEnabled {
+      enable = true;
+      clientSecretFile = config.age.secrets.jellyfin-oidc-secret.path;
+    };
   }; # jellyfin
 
   podman.enable = true;
@@ -513,6 +529,18 @@ in {
             pkceChallengeMethod = "S256";
             redirectUris = ["https://${servicesCatalog.vaultwarden.domain}/identity/connect/oidc-signin"];
             scopes = ["openid" "profile" "email" "offline_access"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ]
+        ++ lib.optionals jellyfinOidcEnabled [
+          {
+            clientId = "jellyfin";
+            clientName = "Jellyfin";
+            clientSecretFile = config.age.secrets.jellyfin-oidc-secret.path;
+            authorizationPolicy = "one_factor";
+            tokenEndpointAuthMethod = "client_secret_post";
+            redirectUris = ["https://${servicesCatalog.jellyfin.domain}/sso/OID/redirect/authelia"];
+            scopes = ["openid" "profile" "email" "groups"];
             extraConfig.consent_mode = "implicit";
           }
         ];
