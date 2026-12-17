@@ -11,7 +11,7 @@
   cfg = config.jellyfin;
   oidcDeps = lib.custom.oidcServiceDeps config cfg.oidc.enable;
   ssoSpecJson = builtins.toJSON {
-    configDir = toString cfg.configDir;
+    dataDir = toString cfg.dataDir;
     pluginDir = "${cfg.oidc.package}/share/jellyfin-plugin-sso";
     inherit (cfg.oidc) providerName oidEndpoint clientId scopes adminRoles;
     clientSecretFile =
@@ -40,8 +40,8 @@
         print("jellyfin-sso-init: clientSecretFile is empty", file=sys.stderr)
         sys.exit(1)
 
-    config_dir = Path(spec["configDir"])
-    plugins_root = config_dir / "plugins"
+    data_dir = Path(spec["dataDir"])
+    plugins_root = data_dir / "plugins"
     plugin_dir = plugins_root / "SSO-Auth"
     configs_dir = plugins_root / "configurations"
 
@@ -372,7 +372,7 @@ in {
       restartTriggers = lib.optionals cfg.oidc.enable [cfg.oidc.package ssoInitScript];
       preStart = lib.mkBefore (
         ''
-          mkdir -p "${cfg.configDir}" "${cfg.logDir}" "${cfg.cacheDir}"
+          mkdir -p "${cfg.dataDir}" "${cfg.configDir}" "${cfg.logDir}" "${cfg.cacheDir}"
         ''
         + lib.optionalString cfg.oidc.enable ''
           ${ssoInitScript}/bin/jellyfin-sso-init
@@ -419,9 +419,9 @@ in {
         "d ${cfg.logDir} 0700 ${cfg.user} ${cfg.group} -"
       ]
       ++ lib.optionals cfg.oidc.enable [
-        "d ${cfg.configDir}/plugins 0750 ${cfg.user} ${cfg.group} -"
-        "d ${cfg.configDir}/plugins/SSO-Auth 0750 ${cfg.user} ${cfg.group} -"
-        "d ${cfg.configDir}/plugins/configurations 0750 ${cfg.user} ${cfg.group} -"
+        "d ${cfg.dataDir}/plugins 0750 ${cfg.user} ${cfg.group} -"
+        "d ${cfg.dataDir}/plugins/SSO-Auth 0750 ${cfg.user} ${cfg.group} -"
+        "d ${cfg.dataDir}/plugins/configurations 0750 ${cfg.user} ${cfg.group} -"
       ]
       ++ lib.optionals config.impermanence.enable [
         "d /persist${cfg.dataDir} 0700 ${cfg.user} ${cfg.group} -"

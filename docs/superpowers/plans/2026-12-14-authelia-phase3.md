@@ -27,7 +27,7 @@
 - **Copyparty `--idp-h-key` takes a header *name*, not a header *value*:** Copyparty requires the reverse proxy to send a secret HTTP header *name* (e.g., `{$COPYPARTY_IDP_HEADER}: 1`) and `--idp-h-key <that-header-name>`. In Caddyfile, `{env.VAR}` only expands in header values, whereas `{$VAR}` expands in header names at Caddy startup from `EnvironmentFile`.
 - **Caddy `services.caddy.environmentFile` is `nullOr path` (single file):** Append additional env files via `systemd.services.caddy.serviceConfig.EnvironmentFile` (`lib.mkAfter`), rather than passing a list to `services.caddy.environmentFile`.
 - **Actual Budget existing `account.sqlite` transition:** `modules/actual.nix` currently forces `password`-only in `preStart` (`INSERT INTO auth ... password ... active = 1`), and `actual-server` checks `countUsersWithUserName === 0` during OpenID bootstrap (`loginWithOpenIdSetup` prompts for the existing server password if `password` is still active). Back up `/var/lib/private/actual` before switching and verify `joel` retains budget ownership.
-- **Jellyfin `jellyfin-plugin-sso` not in `nixpkgs`:** Package `jellyfin-plugin-sso` under `pkgs/jellyfin-plugin-sso` and symlink/install the DLL cleanly into `${cfg.configDir}/plugins/SSO-Auth` while rendering `SSO-Auth.xml` at runtime in `preStart` (`0600 jellyfin:jellyfin`) so the OIDC client secret stays out of `/nix/store`.
+- **Jellyfin `jellyfin-plugin-sso` not in `nixpkgs`:** Package `jellyfin-plugin-sso` under `pkgs/jellyfin-plugin-sso` and symlink/install the DLL cleanly into `${cfg.dataDir}/plugins/SSO-Auth` while rendering `SSO-Auth.xml` at runtime in `preStart` (`0600 jellyfin:jellyfin`) so the OIDC client secret stays out of `/nix/store`.
 - **Add `katy` to `authelia.users`:** Guard `secrets/katy-authelia.hash.age` with `hasKatyAutheliaHash = builtins.pathExists katyAutheliaHashSecret;` (so existing Authelia stays active until the hash is committed) and register `authelia.users.katy` in `hosts/zita/default.nix` with group `users`.
 
 ---
@@ -324,7 +324,7 @@ git commit -m "feat(vaultwarden): enable native OIDC SSO alongside /admin forwar
 
 - [ ] **Step 1: Package `pkgs/jellyfin-plugin-sso/default.nix`**
 
-Create `pkgs/jellyfin-plugin-sso/default.nix` fetching the pinned upstream release binary (`9pger/jellyfin-plugin-sso` compatible with `pkgs.jellyfin` version) into `$out/share/jellyfin-plugin-sso` (containing `SSO-Auth.dll`, `meta.json`, etc.). Verify building `.#nixosConfigurations.zita.pkgs.callPackage ./pkgs/jellyfin-plugin-sso {}` succeeds cleanly.
+Create `pkgs/jellyfin-plugin-sso/default.nix` fetching the pinned upstream release binary (`K0lin/jellyfin-plugin-sso` compatible with `pkgs.jellyfin` version) into `$out/share/jellyfin-plugin-sso` (containing `SSO-Auth.dll`, `meta.json`, etc.). Verify building `nix build .#nixosConfigurations.zita.config.jellyfin.oidc.package` succeeds cleanly.
 
 - [ ] **Step 2: Add `options.jellyfin.oidc` and runtime `SSO-Auth.xml` rendering in `modules/jellyfin.nix`**
 
@@ -339,7 +339,7 @@ In `modules/jellyfin.nix`:
   - `adminRoles` (`listOf str`, default `["admins"]`)
 - Add assertion when `cfg.oidc.enable`: `cfg.oidc.clientSecretFile != null`.
 - When `cfg.oidc.enable`:
-  - In `systemd.services.jellyfin.preStart` (or a `jellyfin-sso-init` pre-start helper running before `jellyfin`), install/sync the plugin DLLs into `${cfg.configDir}/plugins/SSO-Auth` (`0750 jellyfin:jellyfin`) and render `${cfg.configDir}/plugins/configurations/SSO-Auth.xml` (`0600 jellyfin:jellyfin`) reading `clientSecretFile` at runtime so the secret never enters `/nix/store`.
+  - In `systemd.services.jellyfin.preStart` (or a `jellyfin-sso-init` pre-start helper running before `jellyfin`), install/sync the plugin DLLs into `${cfg.dataDir}/plugins/SSO-Auth` (`0750 jellyfin:jellyfin`) and render `${cfg.dataDir}/plugins/configurations/SSO-Auth.xml` (`0600 jellyfin:jellyfin`) reading `clientSecretFile` at runtime so the secret never enters `/nix/store`.
   - Ensure `jellyfin.service` orders `after = lib.optional (config ? age) "agenix.service";`.
 
 - [ ] **Step 3: Register `jellyfin` OIDC client and wire `jellyfin.oidc` in `hosts/zita/default.nix`**

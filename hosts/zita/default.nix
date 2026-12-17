@@ -736,8 +736,17 @@ in {
   systemd.services.caddy = {
     after = ["tailscaled-set.service"];
     wants = ["tailscaled-set.service"];
+    restartTriggers = lib.optionals copypartyIdpEnabled [
+      copypartyIdpHeaderSecret
+      copypartyIdpEnvSecret
+    ];
     serviceConfig.EnvironmentFile = lib.mkIf (extraCaddyEnvFiles != []) (lib.mkAfter extraCaddyEnvFiles);
   };
+
+  systemd.services."container@copyparty".restartTriggers = lib.optionals copypartyIdpEnabled [
+    copypartyIdpHeaderSecret
+    copypartyIdpEnvSecret
+  ];
 
   boot = {
     extraModulePackages = [];
