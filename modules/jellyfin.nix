@@ -49,6 +49,9 @@
         d.mkdir(parents=True, exist_ok=True)
         os.chmod(d, 0o750)
 
+    for stale in configs_dir.glob(".SSO-Auth.xml.*"):
+        stale.unlink(missing_ok=True)
+
     src_dir = Path(spec["pluginDir"])
     src_files = {p.name: p for p in src_dir.iterdir() if p.is_file()}
     for existing in list(plugin_dir.iterdir()):
