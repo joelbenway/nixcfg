@@ -187,8 +187,8 @@ alejandra --check modules/actual.nix hosts/zita/default.nix
 statix check modules/actual.nix hosts/zita/default.nix
 nix flake check --show-trace
 ```
-Live check after deploy (after backing up `/var/lib/private/actual` on `zita`):
-- Open `https://budget.benway.me`, complete OIDC login as `joel` (claiming/retaining server ownership), unlock E2E-encrypted budget, and confirm `Cross-Origin-Resource-Policy: cross-origin` header remains intact.
+Live check after deploy (after backing up `/var/lib/private/actual` on `zita` and confirming `joel` already owns the server; if the database is unclaimed, claim ownership via the password-only configuration before enabling OIDC):
+- Open `https://budget.benway.me`, complete OIDC login as `joel`, confirm ownership is retained, unlock E2E-encrypted budget, and confirm `Cross-Origin-Resource-Policy: cross-origin` header remains intact.
 
 - [ ] **Step 4: Commit Task 3**
 
@@ -387,7 +387,12 @@ git commit -m "feat(jellyfin): add jellyfin-plugin-sso OIDC integration"
 3. **Verify each service** in order:
    - `vault.benway.me/admin` gated by Authelia `two_factor`; Bitwarden Firefox extension syncs; Vaultwarden SSO login + master password unlock works.
    - `files.benway.me` signs in via `Remote-User` and rejects spoofed direct `http://127.0.0.1:3920` requests lacking `{$COPYPARTY_IDP_HEADER}`.
-   - `budget.benway.me` completes OIDC login as `joel` with existing budgets and encryption intact.
+   - `budget.benway.me` has an existing owner (`joel`) before OIDC is enabled (claim via the password-only configuration first if unclaimed) and completes OIDC login as `joel` with existing budgets and encryption intact.
    - `metrics.benway.me` signs in via PocketBase OIDC and `beszel-query` / Hermes continues querying `http://127.0.0.1:8090`.
    - `jellyfin.benway.me` signs in via OIDC in browser while TV/mobile clients continue using Quick Connect / native accounts.
    - `notify.benway.me` and `zita.<tailnet>:2587` remain exempt and `fleet-notify` continues working.
+
+## Rollback Notes
+
+- **Actual Budget:** An OIDC discovery outage no longer blocks startup; Actual starts after the pre-start wait and password login remains available if the password row exists. To fully revert, deploy the password-only configuration (`actual.oidc.enable = false`) and restore the `/var/lib/private/actual` backup if needed.
+- **Jellyfin:** Disabling `jellyfin.oidc.enable` or rolling back to an older generation leaves the plugin, provider configuration, and client secret on disk. Remove `/var/lib/jellyfin/plugins/SSO-Auth` and `/var/lib/jellyfin/plugins/configurations/SSO-Auth.xml` (or the `authelia` provider entry), restart `jellyfin`, and remove the `jellyfin` Authelia client registration to stop new token exchanges.

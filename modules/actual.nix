@@ -146,8 +146,7 @@ in {
               break
             fi
             if [ "$i" -eq 30 ]; then
-              echo "Timed out waiting for OIDC discovery URL $OIDC_DISCOVERY_URL" >&2
-              exit 1
+              echo "Timed out waiting for OIDC discovery URL $OIDC_DISCOVERY_URL; continuing startup so password login remains available" >&2
             fi
             sleep 2
           done
