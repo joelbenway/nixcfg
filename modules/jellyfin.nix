@@ -139,6 +139,8 @@
     add_text("OidSecret", secret)
     add_text("Enabled", "true")
     add_text("EnableAuthorization", "true")
+    # Household-only Authelia instance: intentionally grant SSO users all-library access.
+    # Revisit Roles / EnableFolderRoles before adding non-household Authelia accounts.
     add_text("EnableAllFolders", "true")
     ET.SubElement(cfg_el, "EnabledFolders")
     add_str_list("AdminRoles", spec["adminRoles"])
