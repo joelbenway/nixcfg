@@ -3,12 +3,27 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }: let
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
   servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.vaultwarden;
   oidcDeps = lib.custom.oidcServiceDeps config cfg.oidc.enable;
+  vaultwardenPkg = config.services.vaultwarden.package.override {
+    inherit (config.services.vaultwarden) dbBackend;
+  };
+  vaultwardenStartScript = pkgs.writeShellScript "vaultwarden-start" ''
+    sso_only="''${SSO_ONLY:-false}"
+    if [ -z "''${SSO_CLIENT_SECRET:-}" ] && [ "''${sso_only,,}" != "true" ]; then
+      config_file="''${CONFIG_FILE:-''${DATA_FOLDER:-data}/config.json}"
+      if ! [ -r "$config_file" ] || ! ${lib.getExe pkgs.jq} -e '.sso_client_secret | type == "string" and length > 0' "$config_file" >/dev/null 2>&1; then
+        echo "vaultwarden: SSO_CLIENT_SECRET is unavailable; disabling SSO for this startup so native login and sync remain available" >&2
+        export SSO_ENABLED=false
+      fi
+    fi
+    exec ${lib.getExe vaultwardenPkg} "$@"
+  '';
 in {
   options.vaultwarden = {
     enable = lib.mkEnableOption "Vaultwarden password manager";
@@ -129,9 +144,14 @@ in {
       after = oidcDeps;
       wants = oidcDeps;
       # Missing OIDC secret file must not block native login/sync.
-      serviceConfig.EnvironmentFile = lib.mkIf cfg.oidc.enable [
-        "-${cfg.oidc.clientSecretEnvFile}"
-      ];
+      # Vaultwarden 1.37.5 exits with code 12 if SSO_ENABLED=true without SSO_CLIENT_SECRET,
+      # so wrap ExecStart to disable SSO at runtime when the secret is unavailable and password login is permitted.
+      serviceConfig = {
+        EnvironmentFile = lib.mkIf cfg.oidc.enable [
+          "-${cfg.oidc.clientSecretEnvFile}"
+        ];
+        ExecStart = lib.mkIf (cfg.oidc.enable && !cfg.oidc.only) (lib.mkForce "${vaultwardenStartScript}");
+      };
     };
 
     # Impermanence: persist Vaultwarden data and order service after bind mount
