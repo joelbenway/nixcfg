@@ -44,13 +44,19 @@
     plugins_root = data_dir / "plugins"
     plugin_dir = plugins_root / "SSO-Auth"
     configs_dir = plugins_root / "configurations"
+    tmp_dir = data_dir / ".jellyfin-sso-tmp"
 
     for d in (plugins_root, plugin_dir, configs_dir):
         d.mkdir(parents=True, exist_ok=True)
         os.chmod(d, 0o750)
 
-    for stale in configs_dir.glob(".SSO-Auth.xml.*"):
-        stale.unlink(missing_ok=True)
+    if tmp_dir.exists() or tmp_dir.is_symlink():
+        if tmp_dir.is_dir() and not tmp_dir.is_symlink():
+            shutil.rmtree(tmp_dir)
+        else:
+            tmp_dir.unlink()
+    tmp_dir.mkdir()
+    os.chmod(tmp_dir, 0o750)
 
     src_dir = Path(spec["pluginDir"])
     src_files = {p.name: p for p in src_dir.iterdir() if p.is_file()}
@@ -160,7 +166,7 @@
     ET.indent(root, space="  ")
     xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
-    fd, tmp_name = tempfile.mkstemp(prefix=".SSO-Auth.xml.", dir=str(configs_dir))
+    fd, tmp_name = tempfile.mkstemp(prefix="SSO-Auth.xml.", dir=str(tmp_dir))
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as fh:

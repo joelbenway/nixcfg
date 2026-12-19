@@ -29,7 +29,8 @@
   defaultRedirectSvc = lib.findFirst (s: s.defaultTailscaleRedirect or false) servicesCatalog.copyparty serviceList;
   renderForwardAuthLines = svc: let
     fa = svc.forwardAuth or {};
-    enabled = hasAutheliaCoreSecrets && (fa.enable or false);
+    requested = fa.enable or false;
+    enabled = hasAutheliaCoreSecrets && requested;
     paths = fa.paths or ["*"];
     copyHeaders = fa.copyHeaders or ["Remote-User" "Remote-Groups" "Remote-Email" "Remote-Name"];
     useMatcher = paths != ["*"];
@@ -43,15 +44,18 @@
       then " @authelia_paths"
       else "";
   in
-    lib.optionals enabled (
-      matcherLines
-      ++ [
-        "forward_auth${targetArg} 127.0.0.1:${toString ports.authelia.internal} {"
-        "  uri /api/authz/forward-auth"
-        "  copy_headers ${lib.concatStringsSep " " copyHeaders}"
-        "}"
-      ]
-    );
+    if requested && !hasAutheliaCoreSecrets
+    then matcherLines ++ ["respond${targetArg} 403"]
+    else
+      lib.optionals enabled (
+        matcherLines
+        ++ [
+          "forward_auth${targetArg} 127.0.0.1:${toString ports.authelia.internal} {"
+          "  uri /api/authz/forward-auth"
+          "  copy_headers ${lib.concatStringsSep " " copyHeaders}"
+          "}"
+        ]
+      );
   renderCaddyBody = svc: let
     extraLines = lib.filter (line: line != "") (lib.splitString "\n" (svc.extraCaddyConfig or ""));
     authLines = renderForwardAuthLines svc;
