@@ -637,6 +637,8 @@ in {
         then config.age.secrets.beszel-hermes-env.path
         else null;
       oidc.enable = lib.mkIf beszelOidcEnabled true;
+      # Require an explicit Hub account so any Authelia user is not auto-enrolled into fleet telemetry.
+      oidc.userCreation = false;
       systems = [
         {
           name = "zita";

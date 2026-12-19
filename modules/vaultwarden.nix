@@ -105,8 +105,7 @@ in {
       dbBackend = "sqlite";
       backupDir = cfg.backupDir;
       environmentFile =
-        lib.optional (cfg.environmentFile != null) cfg.environmentFile
-        ++ lib.optional (cfg.oidc.enable && cfg.oidc.clientSecretEnvFile != null) cfg.oidc.clientSecretEnvFile;
+        lib.optional (cfg.environmentFile != null) cfg.environmentFile;
       config =
         {
           DOMAIN = "https://${cfg.domain}";
@@ -126,9 +125,13 @@ in {
         };
     };
 
-    systemd.services.vaultwarden = lib.mkIf (oidcDeps != []) {
+    systemd.services.vaultwarden = {
       after = oidcDeps;
       wants = oidcDeps;
+      # Missing OIDC secret file must not block native login/sync.
+      serviceConfig.EnvironmentFile = lib.mkIf cfg.oidc.enable [
+        "-${cfg.oidc.clientSecretEnvFile}"
+      ];
     };
 
     # Impermanence: persist Vaultwarden data and order service after bind mount

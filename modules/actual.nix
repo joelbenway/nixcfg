@@ -128,7 +128,7 @@ in {
     systemd.services.actual = {
       after = lib.mkIf (oidcDeps != []) oidcDeps;
       wants = lib.mkIf (oidcDeps != []) oidcDeps;
-      serviceConfig.EnvironmentFile = lib.mkIf cfg.oidc.enable [cfg.oidc.clientSecretEnvFile];
+      serviceConfig.EnvironmentFile = lib.mkIf cfg.oidc.enable ["-${cfg.oidc.clientSecretEnvFile}"];
       serviceConfig.TimeoutStartSec = lib.mkIf cfg.oidc.enable "150s";
       preStart = lib.mkAfter (
         ''
