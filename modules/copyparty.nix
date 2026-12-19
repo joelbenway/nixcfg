@@ -16,8 +16,9 @@
     };
 
     passwordFile = lib.mkOption {
-      type = lib.types.path;
-      description = "Path to file containing user password";
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "Path to file containing user password (optional when IdP authentication is enabled)";
     };
 
     canWriteMedia = lib.mkOption {
@@ -47,12 +48,36 @@ in {
       default = [];
       description = "List of copyparty users";
     };
+
+    idp = {
+      enable = lib.mkEnableOption "IdP header authentication for copyparty";
+
+      userHeader = lib.mkOption {
+        type = lib.types.str;
+        default = "remote-user";
+        description = "HTTP header name providing the authenticated username from the reverse proxy";
+      };
+
+      groupHeader = lib.mkOption {
+        type = lib.types.str;
+        default = "remote-groups";
+        description = "HTTP header name providing the authenticated user groups from the reverse proxy";
+      };
+
+      keyHeaderFile = lib.mkOption {
+        type = lib.types.nullOr (lib.types.either lib.types.path lib.types.str);
+        default = null;
+        description = "Host path to file containing the secret HTTP header name required to trust IdP headers";
+      };
+    };
   };
 
   config = let
     cfg = config.copyparty;
     allUsers = map (u: u.name) cfg.users;
     mediaWriters = map (u: u.name) (lib.filter (u: u.canWriteMedia) cfg.users);
+    usersWithPasswords = lib.filter (u: u.passwordFile != null) cfg.users;
+    idpKeyHeaderContainerPath = "/run/agenix/copyparty-idp-header";
 
     userVolumes = lib.listToAttrs (map (u: {
         name = "/${u.name}";
@@ -67,7 +92,7 @@ in {
         name = u.name;
         value.passwordFile = u.passwordFile;
       })
-      cfg.users);
+      usersWithPasswords);
 
     userBindMounts = lib.listToAttrs (map (u: {
         name = "/storage/users/${u.name}";
@@ -85,9 +110,20 @@ in {
           isReadOnly = true;
         };
       })
-      cfg.users);
+      usersWithPasswords);
   in
     lib.mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = !cfg.idp.enable || cfg.idp.keyHeaderFile != null;
+          message = "copyparty.idp.keyHeaderFile must be set when copyparty.idp.enable is true.";
+        }
+        {
+          assertion = cfg.idp.enable || lib.all (u: u.passwordFile != null) cfg.users;
+          message = "copyparty.users.*.passwordFile must be set for all users when copyparty.idp.enable is false.";
+        }
+      ];
+
       # Ensure container@copyparty stops before systemd-machined so systemd-nspawn's
       # shutdown unregister D-Bus call does not re-activate systemd-machined.service
       # without its socket during switch-to-configuration.
@@ -119,9 +155,15 @@ in {
             };
           }
           // userBindMounts
-          // passwordBindMounts;
+          // passwordBindMounts
+          // lib.optionalAttrs cfg.idp.enable {
+            ${idpKeyHeaderContainerPath} = {
+              hostPath = cfg.idp.keyHeaderFile;
+              isReadOnly = true;
+            };
+          };
 
-        config = {...}: {
+        config = {pkgs, ...}: {
           imports = [inputs.copyparty.nixosModules.default];
 
           services.copyparty = {
@@ -131,13 +173,19 @@ in {
 
             accounts = userAccounts;
 
-            settings = {
-              i = "127.0.0.1";
-              p = cfg.port;
-              no-reload = true;
-              rproxy = 1;
-              xff-src = "127.0.0.1,::1";
-            };
+            settings =
+              {
+                i = "127.0.0.1";
+                p = cfg.port;
+                no-reload = true;
+                rproxy = 1;
+                xff-src = "127.0.0.1,::1";
+              }
+              // lib.optionalAttrs cfg.idp.enable {
+                "idp-h-usr" = cfg.idp.userHeader;
+                "idp-h-grp" = cfg.idp.groupHeader;
+                "idp-h-key" = "{{idp-header-key}}";
+              };
 
             volumes =
               {
@@ -164,6 +212,20 @@ in {
                 };
               }
               // userVolumes;
+          };
+
+          systemd.services.copyparty = lib.mkIf cfg.idp.enable {
+            serviceConfig.BindReadOnlyPaths = [idpKeyHeaderContainerPath];
+            preStart = lib.mkAfter ''
+              tmp_idp_key="$(${pkgs.coreutils}/bin/mktemp)"
+              trap '${pkgs.coreutils}/bin/rm -f "$tmp_idp_key"' EXIT
+              ${pkgs.coreutils}/bin/tr -d '\r\n' < ${lib.escapeShellArg idpKeyHeaderContainerPath} > "$tmp_idp_key"
+              if [ ! -s "$tmp_idp_key" ]; then
+                echo "copyparty idp keyHeaderFile is empty: ${idpKeyHeaderContainerPath}" >&2
+                exit 1
+              fi
+              ${lib.getExe pkgs.replace-secret} '{{idp-header-key}}' "$tmp_idp_key" /run/copyparty/copyparty.conf
+            '';
           };
 
           system.stateVersion = "24.11";

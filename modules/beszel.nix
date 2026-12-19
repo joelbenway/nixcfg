@@ -163,6 +163,22 @@ in {
         default = [];
         description = "Declarative list of systems seeded into beszel_data/config.yml";
       };
+
+      oidc = {
+        enable = lib.mkEnableOption "OIDC user provisioning on Beszel Hub";
+
+        userCreation = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Allow Beszel Hub to auto-create user accounts on first OIDC login (USER_CREATION)";
+        };
+
+        defaultUserRole = lib.mkOption {
+          type = lib.types.enum ["user" "readonly"];
+          default = "user";
+          description = "Default role assigned to OIDC-provisioned Beszel users (OAUTH_DEFAULT_USER_ROLE)";
+        };
+      };
     };
   };
 
@@ -232,11 +248,16 @@ in {
         port = cfgHub.port;
         dataDir = cfgHub.dataDir;
         environmentFile = cfgHub.environmentFile;
-        environment = {
-          APP_URL = "https://${cfgHub.domain}";
-          SHARE_ALL_SYSTEMS = "true";
-          CHECK_UPDATES = "false";
-        };
+        environment =
+          {
+            APP_URL = "https://${cfgHub.domain}";
+            SHARE_ALL_SYSTEMS = "true";
+            CHECK_UPDATES = "false";
+          }
+          // lib.optionalAttrs cfgHub.oidc.enable {
+            USER_CREATION = lib.boolToString cfgHub.oidc.userCreation;
+            OAUTH_DEFAULT_USER_ROLE = cfgHub.oidc.defaultUserRole;
+          };
       };
 
       systemd.services.beszel-hub.serviceConfig.ExecStartPre = lib.mkBefore ["+${seedHubDataScript}"];

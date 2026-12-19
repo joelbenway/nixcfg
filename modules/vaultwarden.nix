@@ -8,6 +8,7 @@
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
   servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.vaultwarden;
+  oidcDeps = lib.custom.oidcServiceDeps config cfg.oidc.enable;
 in {
   options.vaultwarden = {
     enable = lib.mkEnableOption "Vaultwarden password manager";
@@ -41,9 +42,56 @@ in {
       default = "/storage/backups/vaultwarden";
       description = "Directory for automated persistent SQLite database backups";
     };
+
+    oidc = {
+      enable = lib.mkEnableOption "OpenID Connect SSO authentication for Vaultwarden";
+
+      only = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Require SSO login for all users (SSO_ONLY); keep false so native Bitwarden clients continue working";
+      };
+
+      authority = lib.mkOption {
+        type = lib.types.str;
+        default = "https://${servicesCatalog.authelia.domain}";
+        description = "OIDC provider base authority URL (SSO_AUTHORITY)";
+      };
+
+      clientId = lib.mkOption {
+        type = lib.types.str;
+        default = "vaultwarden";
+        description = "OIDC client ID registered in Authelia (SSO_CLIENT_ID)";
+      };
+
+      clientSecretEnvFile = lib.mkOption {
+        type = with lib.types; nullOr (either path str);
+        default = null;
+        description = "Path to systemd EnvironmentFile containing SSO_CLIENT_SECRET";
+      };
+
+      scopes = lib.mkOption {
+        type = lib.types.str;
+        default = "profile email offline_access";
+        description = "Space-separated OIDC scopes requested by Vaultwarden (SSO_SCOPES)";
+      };
+
+      pkce = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable PKCE S256 for OIDC authorization code flow (SSO_PKCE)";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = !cfg.oidc.enable || (cfg.oidc.clientSecretEnvFile != null);
+        message = "vaultwarden.oidc.clientSecretEnvFile must be set when vaultwarden.oidc.enable is true.";
+      }
+    ];
+
     firefox.publishedBookmarks.Services = [
       {
         name = "vaultwarden";
@@ -56,15 +104,31 @@ in {
       enable = true;
       dbBackend = "sqlite";
       backupDir = cfg.backupDir;
-      environmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
-      config = {
-        DOMAIN = "https://${cfg.domain}";
-        SIGNUPS_ALLOWED = false;
-        ROCKET_ADDRESS = "127.0.0.1";
-        ROCKET_PORT = cfg.port;
-        ROCKET_LOG = "critical";
-        WEBSOCKET_ENABLED = true;
-      };
+      environmentFile =
+        lib.optional (cfg.environmentFile != null) cfg.environmentFile
+        ++ lib.optional (cfg.oidc.enable && cfg.oidc.clientSecretEnvFile != null) cfg.oidc.clientSecretEnvFile;
+      config =
+        {
+          DOMAIN = "https://${cfg.domain}";
+          SIGNUPS_ALLOWED = false;
+          ROCKET_ADDRESS = "127.0.0.1";
+          ROCKET_PORT = cfg.port;
+          ROCKET_LOG = "critical";
+          WEBSOCKET_ENABLED = true;
+        }
+        // lib.optionalAttrs cfg.oidc.enable {
+          SSO_ENABLED = true;
+          SSO_ONLY = cfg.oidc.only;
+          SSO_AUTHORITY = cfg.oidc.authority;
+          SSO_CLIENT_ID = cfg.oidc.clientId;
+          SSO_SCOPES = cfg.oidc.scopes;
+          SSO_PKCE = cfg.oidc.pkce;
+        };
+    };
+
+    systemd.services.vaultwarden = lib.mkIf (oidcDeps != []) {
+      after = oidcDeps;
+      wants = oidcDeps;
     };
 
     # Impermanence: persist Vaultwarden data and order service after bind mount

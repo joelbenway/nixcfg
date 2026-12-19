@@ -10,12 +10,27 @@
 }: let
   fleetNetwork = import (lib.custom.relativeToRoot "data/network.nix");
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
-  servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
+  rawServicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
+  servicesCatalog =
+    rawServicesCatalog
+    // {
+      copyparty =
+        rawServicesCatalog.copyparty
+        // {
+          forwardAuth =
+            (rawServicesCatalog.copyparty.forwardAuth or {})
+            // {
+              enable = copypartyIdpEnabled && ((rawServicesCatalog.copyparty.forwardAuth or {}).enable or false);
+            };
+          reverseProxyHeaders = lib.optional copypartyIdpEnabled "{$COPYPARTY_IDP_HEADER} 1";
+        };
+    };
   serviceList = builtins.attrValues servicesCatalog;
   defaultRedirectSvc = lib.findFirst (s: s.defaultTailscaleRedirect or false) servicesCatalog.copyparty serviceList;
   renderForwardAuthLines = svc: let
     fa = svc.forwardAuth or {};
-    enabled = fa.enable or false;
+    requested = fa.enable or false;
+    enabled = hasAutheliaCoreSecrets && requested;
     paths = fa.paths or ["*"];
     copyHeaders = fa.copyHeaders or ["Remote-User" "Remote-Groups" "Remote-Email" "Remote-Name"];
     useMatcher = paths != ["*"];
@@ -29,23 +44,33 @@
       then " @authelia_paths"
       else "";
   in
-    lib.optionals enabled (
-      matcherLines
-      ++ [
-        "forward_auth${targetArg} 127.0.0.1:${toString ports.authelia.internal} {"
-        "  uri /api/authz/forward-auth"
-        "  copy_headers ${lib.concatStringsSep " " copyHeaders}"
-        "}"
-      ]
-    );
+    if requested && !hasAutheliaCoreSecrets
+    then matcherLines ++ ["respond${targetArg} 403"]
+    else
+      lib.optionals enabled (
+        matcherLines
+        ++ [
+          "forward_auth${targetArg} 127.0.0.1:${toString ports.authelia.internal} {"
+          "  uri /api/authz/forward-auth"
+          "  copy_headers ${lib.concatStringsSep " " copyHeaders}"
+          "}"
+        ]
+      );
   renderCaddyBody = svc: let
     extraLines = lib.filter (line: line != "") (lib.splitString "\n" (svc.extraCaddyConfig or ""));
     authLines = renderForwardAuthLines svc;
+    proxyHeaders = svc.reverseProxyHeaders or [];
+    proxyLines =
+      if proxyHeaders == []
+      then ["reverse_proxy 127.0.0.1:${toString svc.internalPort}"]
+      else
+        [
+          "reverse_proxy 127.0.0.1:${toString svc.internalPort} {"
+        ]
+        ++ map (header: "  header_up ${header}") proxyHeaders
+        ++ ["}"];
   in
-    lib.concatStringsSep "\n" (
-      (map (line: "  ${line}") (authLines ++ extraLines))
-      ++ ["  reverse_proxy 127.0.0.1:${toString svc.internalPort}"]
-    );
+    lib.concatStringsSep "\n" (map (line: "  ${line}") (authLines ++ extraLines ++ proxyLines));
   renderTailscaleCaddyBody = svc:
     if (svc.tailscaleMode or "proxy") == "redirect"
     then "  redir https://${svc.domain}{uri} 302"
@@ -56,11 +81,20 @@
   autheliaOidcHmacSecret = lib.custom.relativeToRoot "secrets/authelia-oidc-hmac.secret.age";
   autheliaOidcIssuerKeySecret = lib.custom.relativeToRoot "secrets/authelia-oidc-issuer.key.age";
   joelAutheliaHashSecret = lib.custom.relativeToRoot "secrets/joel-authelia.hash.age";
+  katyAutheliaHashSecret = lib.custom.relativeToRoot "secrets/katy-authelia.hash.age";
   forgejoOidcSecret = lib.custom.relativeToRoot "secrets/forgejo-oidc.secret.age";
+  actualOidcSecret = lib.custom.relativeToRoot "secrets/actual-oidc.secret.age";
+  actualOidcEnv = lib.custom.relativeToRoot "secrets/actual-oidc.env.age";
+  vaultwardenOidcSecret = lib.custom.relativeToRoot "secrets/vaultwarden-oidc.secret.age";
+  vaultwardenOidcEnv = lib.custom.relativeToRoot "secrets/vaultwarden-oidc.env.age";
+  beszelOidcSecret = lib.custom.relativeToRoot "secrets/beszel-oidc.secret.age";
+  jellyfinOidcSecret = lib.custom.relativeToRoot "secrets/jellyfin-oidc.secret.age";
   beszelHubKeySecret = lib.custom.relativeToRoot "secrets/beszel-hub-key.age";
   beszelHubEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hub.env.age";
   beszelHermesEnvSecret = lib.custom.relativeToRoot "secrets/beszel-hermes.env.age";
   ntfyServerEnvSecret = lib.custom.relativeToRoot "secrets/ntfy-server.env.age";
+  copypartyIdpHeaderSecret = lib.custom.relativeToRoot "secrets/copyparty-idp-header.age";
+  copypartyIdpEnvSecret = lib.custom.relativeToRoot "secrets/copyparty-idp-env.age";
   hasAutheliaCoreSecrets =
     builtins.pathExists autheliaJwtSecret
     && builtins.pathExists autheliaStorageKeySecret
@@ -69,11 +103,29 @@
   hasAutheliaOidcSecrets =
     builtins.pathExists autheliaOidcHmacSecret
     && builtins.pathExists autheliaOidcIssuerKeySecret;
+  hasKatyAutheliaHash = builtins.pathExists katyAutheliaHashSecret;
   hasForgejoOidcSecret = builtins.pathExists forgejoOidcSecret;
+  hasActualOidcSecrets =
+    builtins.pathExists actualOidcSecret
+    && builtins.pathExists actualOidcEnv;
+  actualOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasActualOidcSecrets;
+  hasVaultwardenOidcSecrets =
+    builtins.pathExists vaultwardenOidcSecret
+    && builtins.pathExists vaultwardenOidcEnv;
+  vaultwardenOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasVaultwardenOidcSecrets;
+  hasBeszelOidcSecret = builtins.pathExists beszelOidcSecret;
+  beszelOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasBeszelOidcSecret;
+  hasJellyfinOidcSecret = builtins.pathExists jellyfinOidcSecret;
+  jellyfinOidcEnabled = hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasJellyfinOidcSecret;
   hasBeszelHubKey = builtins.pathExists beszelHubKeySecret;
   hasBeszelHubEnv = builtins.pathExists beszelHubEnvSecret;
   hasBeszelHermesEnv = builtins.pathExists beszelHermesEnvSecret;
   hasNtfyServerEnv = builtins.pathExists ntfyServerEnvSecret;
+  hasCopypartyIdpSecrets =
+    builtins.pathExists copypartyIdpHeaderSecret
+    && builtins.pathExists copypartyIdpEnvSecret;
+  copypartyIdpEnabled = hasAutheliaCoreSecrets && hasCopypartyIdpSecrets;
+  extraCaddyEnvFiles = lib.optional copypartyIdpEnabled "-${toString config.age.secrets.copyparty-idp-env.path}";
 in {
   imports = [
     (modulesPath + "/installer/scan/not-detected.nix")
@@ -206,6 +258,15 @@ in {
         group = "authelia-main";
       };
     }
+    // lib.optionalAttrs hasKatyAutheliaHash {
+      katy-authelia-hash = {
+        file = katyAutheliaHashSecret;
+        name = "katy-authelia.hash";
+        mode = "400";
+        owner = "root";
+        group = "root";
+      };
+    }
     // lib.optionalAttrs hasForgejoOidcSecret {
       forgejo-oidc-secret = {
         file = forgejoOidcSecret;
@@ -213,6 +274,72 @@ in {
         mode = "440";
         owner = "root";
         group = "forgejo";
+      };
+    }
+    // lib.optionalAttrs hasActualOidcSecrets {
+      actual-oidc-secret = {
+        file = actualOidcSecret;
+        name = "actual-oidc.secret";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+      actual-oidc-env = {
+        file = actualOidcEnv;
+        name = "actual-oidc.env";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+    }
+    // lib.optionalAttrs hasVaultwardenOidcSecrets {
+      vaultwarden-oidc-secret = {
+        file = vaultwardenOidcSecret;
+        name = "vaultwarden-oidc.secret";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+      vaultwarden-oidc-env = {
+        file = vaultwardenOidcEnv;
+        name = "vaultwarden-oidc.env";
+        mode = "0400";
+        owner = "vaultwarden";
+        group = "vaultwarden";
+      };
+    }
+    // lib.optionalAttrs hasBeszelOidcSecret {
+      beszel-oidc-secret = {
+        file = beszelOidcSecret;
+        name = "beszel-oidc.secret";
+        mode = "400";
+        owner = "root";
+        group = "root";
+      };
+    }
+    // lib.optionalAttrs hasJellyfinOidcSecret {
+      jellyfin-oidc-secret = {
+        file = jellyfinOidcSecret;
+        name = "jellyfin-oidc.secret";
+        mode = "0440";
+        owner = "root";
+        group = "jellyfin";
+      };
+    }
+    // lib.optionalAttrs hasCopypartyIdpSecrets {
+      copyparty-idp-header = {
+        file = copypartyIdpHeaderSecret;
+        name = "copyparty-idp-header";
+        mode = "0400";
+        owner = "root";
+        group = "root";
+      };
+      copyparty-idp-env = {
+        file = copypartyIdpEnvSecret;
+        name = "copyparty-idp-env";
+        mode = "0440";
+        owner = "root";
+        group = "caddy";
       };
     }; # age.secrets
 
@@ -297,11 +424,21 @@ in {
   # Samba Configuration (shares auto-derived from data/shares.nix)
   samba.enable = true;
 
-  copyparty.enable = true;
+  copyparty = {
+    enable = true;
+    idp = lib.mkIf copypartyIdpEnabled {
+      enable = true;
+      keyHeaderFile = config.age.secrets.copyparty-idp-header.path;
+    };
+  };
 
   actual = {
     enable = true;
     hostname = "127.0.0.1";
+    oidc = lib.mkIf actualOidcEnabled {
+      enable = true;
+      clientSecretEnvFile = config.age.secrets.actual-oidc-env.path;
+    };
   }; # actual
 
   jellyfin = {
@@ -311,6 +448,10 @@ in {
       enable = true;
       type = "nvenc";
       device = "/dev/dri/renderD128";
+    };
+    oidc = lib.mkIf jellyfinOidcEnabled {
+      enable = true;
+      clientSecretFile = config.age.secrets.jellyfin-oidc-secret.path;
     };
   }; # jellyfin
 
@@ -328,32 +469,101 @@ in {
         oidcHmacSecretFile = config.age.secrets.authelia-oidc-hmac.path;
         oidcIssuerPrivateKeyFile = config.age.secrets.authelia-oidc-issuer-key.path;
       };
-    users = {
-      joel = {
-        displayName = "Joel Benway";
-        email = "joel@benway.me";
-        groups = ["admins" "users"];
-        passwordHashFile = config.age.secrets.joel-authelia-hash.path;
+    users =
+      {
+        joel = {
+          displayName = "Joel Benway";
+          email = "joel@benway.me";
+          groups = ["admins" "users"];
+          passwordHashFile = config.age.secrets.joel-authelia-hash.path;
+        };
+      }
+      // lib.optionalAttrs hasKatyAutheliaHash {
+        katy = {
+          displayName = "Katy Benway";
+          email = "katy@benway.me";
+          groups = ["users"];
+          passwordHashFile = config.age.secrets.katy-authelia-hash.path;
+        };
       };
-    };
     oidc = lib.mkIf hasAutheliaOidcSecrets {
       enable = true;
-      clients = lib.optionals hasForgejoOidcSecret [
-        {
-          clientId = "forgejo";
-          clientName = "Forgejo";
-          clientSecretFile = config.age.secrets.forgejo-oidc-secret.path;
-          authorizationPolicy = "two_factor";
-          redirectUris = ["https://${servicesCatalog.forgejo.domain}/user/oauth2/authelia/callback"];
-          extraConfig.consent_mode = "implicit";
-        }
-      ];
+      clients =
+        lib.optionals hasForgejoOidcSecret [
+          {
+            clientId = "forgejo";
+            clientName = "Forgejo";
+            clientSecretFile = config.age.secrets.forgejo-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            redirectUris = ["https://${servicesCatalog.forgejo.domain}/user/oauth2/authelia/callback"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ]
+        ++ lib.optionals actualOidcEnabled [
+          {
+            clientId = "actual";
+            clientName = "Actual Budget";
+            clientSecretFile = config.age.secrets.actual-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            redirectUris = ["https://${servicesCatalog.actual.domain}/openid/callback"];
+            scopes = ["openid" "profile" "groups" "email"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ]
+        ++ lib.optionals beszelOidcEnabled [
+          {
+            clientId = "beszel";
+            clientName = "Beszel Hub";
+            clientSecretFile = config.age.secrets.beszel-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            requirePkce = true;
+            pkceChallengeMethod = "S256";
+            redirectUris = ["https://${servicesCatalog.beszel.domain}/api/oauth2-redirect"];
+            scopes = ["openid" "email" "profile"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ]
+        ++ lib.optionals vaultwardenOidcEnabled [
+          {
+            clientId = "vaultwarden";
+            clientName = "Vaultwarden";
+            clientSecretFile = config.age.secrets.vaultwarden-oidc-secret.path;
+            authorizationPolicy = "two_factor";
+            requirePkce = true;
+            pkceChallengeMethod = "S256";
+            redirectUris = ["https://${servicesCatalog.vaultwarden.domain}/identity/connect/oidc-signin"];
+            scopes = ["openid" "profile" "email" "offline_access"];
+            grantTypes = ["authorization_code" "refresh_token"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ]
+        ++ lib.optionals jellyfinOidcEnabled [
+          {
+            clientId = "jellyfin";
+            clientName = "Jellyfin";
+            clientSecretFile = config.age.secrets.jellyfin-oidc-secret.path;
+            authorizationPolicy = "one_factor";
+            tokenEndpointAuthMethod = "client_secret_post";
+            redirectUris = ["https://${servicesCatalog.jellyfin.domain}/sso/OID/redirect/authelia"];
+            scopes = ["openid" "profile" "email" "groups"];
+            extraConfig.consent_mode = "implicit";
+          }
+        ];
     };
     accessControl = {
       defaultPolicy = "deny";
       rules = [
         {
           domain = servicesCatalog.forgejo.domain;
+          policy = "two_factor";
+        }
+        {
+          domain = servicesCatalog.vaultwarden.domain;
+          subject = ["group:admins"];
+          policy = "two_factor";
+        }
+        {
+          domain = servicesCatalog.copyparty.domain;
           policy = "two_factor";
         }
       ];
@@ -372,6 +582,10 @@ in {
   vaultwarden = {
     enable = true;
     environmentFile = config.age.secrets.vaultwarden-env.path;
+    oidc = lib.mkIf vaultwardenOidcEnabled {
+      enable = true;
+      clientSecretEnvFile = config.age.secrets.vaultwarden-oidc-env.path;
+    };
   };
 
   notify = {
@@ -422,6 +636,7 @@ in {
         if hasBeszelHermesEnv
         then config.age.secrets.beszel-hermes-env.path
         else null;
+      oidc.enable = lib.mkIf beszelOidcEnabled true;
       systems = [
         {
           name = "zita";
@@ -525,7 +740,21 @@ in {
   systemd.services.caddy = {
     after = ["tailscaled-set.service"];
     wants = ["tailscaled-set.service"];
+    environment = lib.mkIf copypartyIdpEnabled {
+      # Fallback when the optional env file below is unavailable; EnvironmentFile overrides it.
+      COPYPARTY_IDP_HEADER = "X-Idp-Unavailable";
+    };
+    restartTriggers = lib.optionals copypartyIdpEnabled [
+      copypartyIdpHeaderSecret
+      copypartyIdpEnvSecret
+    ];
+    serviceConfig.EnvironmentFile = lib.mkIf (extraCaddyEnvFiles != []) (lib.mkAfter extraCaddyEnvFiles);
   };
+
+  systemd.services."container@copyparty".restartTriggers = lib.optionals copypartyIdpEnabled [
+    copypartyIdpHeaderSecret
+    copypartyIdpEnvSecret
+  ];
 
   boot = {
     extraModulePackages = [];

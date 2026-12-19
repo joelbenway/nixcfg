@@ -15,6 +15,18 @@
       )
     );
 
+  oidcServiceDeps = config: enabled: let
+    instanceName = config.authelia.instanceName or "main";
+    autheliaUnit =
+      if instanceName == ""
+      then "authelia.service"
+      else "authelia-${instanceName}.service";
+  in
+    lib.optionals enabled (
+      lib.optional (config.services.caddy.enable or false) "caddy.service"
+      ++ lib.optional (config.authelia.enable or false) autheliaUnit
+    );
+
   # Standard Btrfs-on-LUKS single-disk layout for NixOS fleet
   mkBtrfsLuksDisk = {
     device,
