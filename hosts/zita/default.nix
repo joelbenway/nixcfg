@@ -125,7 +125,7 @@
     builtins.pathExists copypartyIdpHeaderSecret
     && builtins.pathExists copypartyIdpEnvSecret;
   copypartyIdpEnabled = hasAutheliaCoreSecrets && hasCopypartyIdpSecrets;
-  extraCaddyEnvFiles = lib.optional copypartyIdpEnabled config.age.secrets.copyparty-idp-env.path;
+  extraCaddyEnvFiles = lib.optional copypartyIdpEnabled "-${toString config.age.secrets.copyparty-idp-env.path}";
 in {
   imports = [
     (modulesPath + "/installer/scan/not-detected.nix")
@@ -740,6 +740,10 @@ in {
   systemd.services.caddy = {
     after = ["tailscaled-set.service"];
     wants = ["tailscaled-set.service"];
+    environment = lib.mkIf copypartyIdpEnabled {
+      # Fallback when the optional env file below is unavailable; EnvironmentFile overrides it.
+      COPYPARTY_IDP_HEADER = "X-Idp-Unavailable";
+    };
     restartTriggers = lib.optionals copypartyIdpEnabled [
       copypartyIdpHeaderSecret
       copypartyIdpEnvSecret

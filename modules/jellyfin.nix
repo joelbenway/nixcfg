@@ -32,13 +32,17 @@
     spec = json.loads(Path(${builtins.toJSON (pkgs.writeText "jellyfin-sso-spec.json" ssoSpecJson)}).read_text(encoding="utf-8"))
     secret_file = spec.get("clientSecretFile")
     if not secret_file:
-        print("jellyfin-sso-init: clientSecretFile is not configured", file=sys.stderr)
-        sys.exit(1)
+        print("jellyfin-sso-init: clientSecretFile is not configured; skipping SSO setup", file=sys.stderr)
+        sys.exit(0)
 
-    secret = Path(secret_file).read_text(encoding="utf-8").strip()
+    try:
+        secret = Path(secret_file).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError) as err:
+        print(f"jellyfin-sso-init: cannot read clientSecretFile {secret_file}: {err}; skipping SSO setup", file=sys.stderr)
+        sys.exit(0)
     if not secret:
-        print("jellyfin-sso-init: clientSecretFile is empty", file=sys.stderr)
-        sys.exit(1)
+        print(f"jellyfin-sso-init: clientSecretFile {secret_file} is empty; skipping SSO setup", file=sys.stderr)
+        sys.exit(0)
 
     data_dir = Path(spec["dataDir"])
     plugins_root = data_dir / "plugins"
