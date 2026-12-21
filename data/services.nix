@@ -9,11 +9,14 @@ in {
     internalPort = ports.copyparty.internal;
     tailscalePort = ports.copyparty.tailscale;
     defaultTailscaleRedirect = true;
+    tailscaleMode = "redirect";
+    forwardAuth.enable = true;
   };
   actual = {
     domain = "budget.${network.domain}";
     internalPort = ports.actual.internal;
     tailscalePort = ports.actual.tailscale;
+    tailscaleMode = "redirect";
     extraCaddyConfig = ''
       header Cross-Origin-Resource-Policy cross-origin
     '';
@@ -22,6 +25,7 @@ in {
     domain = "jellyfin.${network.domain}";
     internalPort = ports.jellyfin.internal;
     tailscalePort = ports.jellyfin.tailscale;
+    tailscaleMode = "redirect";
   };
   forgejo = {
     domain = "git.${network.domain}";
@@ -33,11 +37,17 @@ in {
     domain = "vault.${network.domain}";
     internalPort = ports.vaultwarden.internal;
     tailscalePort = ports.vaultwarden.tailscale;
+    tailscaleMode = "redirect";
+    forwardAuth = {
+      enable = true;
+      paths = ["/admin*"];
+    };
   };
   beszel = {
     domain = "metrics.${network.domain}";
     internalPort = ports.beszel.internal;
     tailscalePort = ports.beszel.tailscale;
+    tailscaleMode = "redirect";
   };
   ntfy = {
     domain = "notify.${network.domain}";

@@ -167,6 +167,7 @@ Enforce `default_policy = "deny"` with domain-based rules (no IP-based exemption
    - **Native OIDC via `jellyfin-plugin-sso`:**
      - Configure Authelia OIDC client `jellyfin` (`redirect_uris = ["https://jellyfin.benway.me/sso/OID/redirect/authelia"]`, `token_endpoint_auth_method = "client_secret_post"`, `authorization_policy = "one_factor"`).
      - Install `SSO-Auth` (`jellyfin-plugin-sso`) in Jellyfin for web browser SSO (rendering `SSO-Auth.xml` with the OIDC client secret at runtime via `agenix`, never in `/nix/store`), while keeping native Jellyfin accounts / Quick Connect active for TV, mobile, and casting clients (which break under Caddy `forward_auth`).
+     - Access scope: all configured Authelia identities are household users (`joel`, optionally `katy`), so the `jellyfin` client intentionally omits a service-specific group restriction and grants access to all libraries (`EnableAllFolders = true`, `EnableFolderRoles = false`), with `admins` mapped to Jellyfin admin permissions. Revisit `Roles` / folder role mappings before adding non-household Authelia accounts.
 
 7. **ntfy ([modules/notify.nix](../../modules/notify.nix))**
    - **No Authelia integration:** Retain `auth-default-access = "deny-all"` and least-privilege bearer tokens (`fleet-pub`, `fleet-sub`, `joel`). Both `https://notify.benway.me` and `https://zita.<tailnet>:2587` must remain exempt from `forward_auth` so `fleet-notify`, `fleet-notify-desktop`, Beszel webhooks, and the Android `ntfy` app remain operational.
