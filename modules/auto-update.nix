@@ -248,10 +248,10 @@ in {
         after =
           ["network-online.target"]
           ++ (map (s:
-            if lib.hasSuffix ".socket" s || lib.hasSuffix ".service" s
-            then s
-            else "${s}.service")
-          cfg.canary.services);
+              if lib.hasSuffix ".socket" s || lib.hasSuffix ".service" s
+              then s
+              else "${s}.service")
+            cfg.canary.services);
         wants = ["network-online.target"];
         restartIfChanged = false;
         stopIfChanged = false;

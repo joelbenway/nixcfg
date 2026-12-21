@@ -1,6 +1,9 @@
 # Copyright (c) Joel Benway
 # SPDX-License-Identifier: MIT
-{tailnet ? "gentoo-humboldt.ts.net", ...}: {
+{
+  tailnet ? "gentoo-humboldt.ts.net",
+  ...
+}: {
   inherit tailnet;
 
   devices = {

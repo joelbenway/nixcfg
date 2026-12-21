@@ -151,7 +151,6 @@ in {
             };
           };
         }) # users
-        
         config.plasma.users;
     }; # home-manager
   }; # config

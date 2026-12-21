@@ -37,15 +37,16 @@
       numa = cfg.numa;
     };
 
-  modelPresetSections = lib.mapAttrsToList (id: m:
-    renderIniSection id (
-      {
-        hf-repo = m.hfRepo;
-        ctx-size = m.context;
-      }
-      // (m.llama or {})
-    ))
-  modelsCatalog.models;
+  modelPresetSections =
+    lib.mapAttrsToList (id: m:
+      renderIniSection id (
+        {
+          hf-repo = m.hfRepo;
+          ctx-size = m.context;
+        }
+        // (m.llama or {})
+      ))
+    modelsCatalog.models;
 
   modelsPresetFile = pkgs.writeText "llama-models.ini" ''
     version = 1
