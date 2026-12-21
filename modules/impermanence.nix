@@ -167,19 +167,20 @@ in {
         })
         createdUserEntries);
 
-      systemd.tmpfiles.rules = lib.mapAttrsToList (name: svc: let
-        resolvedUser = resolveUser name svc;
-        resolvedGroup = resolveGroup name svc;
-        u =
-          if resolvedUser != null
-          then resolvedUser
-          else "-";
-        g =
-          if resolvedGroup != null
-          then resolvedGroup
-          else "-";
-      in "d ${escapeTmpfilesPath svc.directory} ${svc.mode} ${u} ${g} -")
-      tmpfilesEntries;
+      systemd.tmpfiles.rules =
+        lib.mapAttrsToList (name: svc: let
+          resolvedUser = resolveUser name svc;
+          resolvedGroup = resolveGroup name svc;
+          u =
+            if resolvedUser != null
+            then resolvedUser
+            else "-";
+          g =
+            if resolvedGroup != null
+            then resolvedGroup
+            else "-";
+        in "d ${escapeTmpfilesPath svc.directory} ${svc.mode} ${u} ${g} -")
+        tmpfilesEntries;
     }
 
     (lib.mkIf cfg.enable {

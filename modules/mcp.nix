@@ -27,15 +27,16 @@ in {
   }; # options
 
   config = {
-    home-manager.users = lib.mapAttrs (_: cfg:
-      lib.mkIf cfg.enable {
-        programs = {
-          mcp = {
-            enable = true;
-            inherit (cfg) servers;
-          }; # mcp
-        }; # programs
-      })
-    config.mcp.users;
+    home-manager.users =
+      lib.mapAttrs (_: cfg:
+        lib.mkIf cfg.enable {
+          programs = {
+            mcp = {
+              enable = true;
+              inherit (cfg) servers;
+            }; # mcp
+          }; # programs
+        })
+      config.mcp.users;
   }; # config
 }

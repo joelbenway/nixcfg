@@ -39,12 +39,13 @@
 
   standbyOpt = lib.optionalString (cfg.standbyMode != null && cfg.standbyMode != "") "-n ${cfg.standbyMode}";
 
-  scheduleOpt = lib.optionalString (cfg.shortTestSchedule != "" || cfg.longTestSchedule != "") (let
-    scheds = lib.concatStringsSep "|" (
-      lib.optional (cfg.shortTestSchedule != "") cfg.shortTestSchedule
-      ++ lib.optional (cfg.longTestSchedule != "") cfg.longTestSchedule
-    );
-  in "-s (${scheds})");
+  scheduleOpt =
+    lib.optionalString (cfg.shortTestSchedule != "" || cfg.longTestSchedule != "") (let
+      scheds = lib.concatStringsSep "|" (
+        lib.optional (cfg.shortTestSchedule != "") cfg.shortTestSchedule
+        ++ lib.optional (cfg.longTestSchedule != "") cfg.longTestSchedule
+      );
+    in "-s (${scheds})");
 
   defaultOpts = lib.concatStringsSep " " (lib.filter (s: s != "") [
       fleetExecOpt

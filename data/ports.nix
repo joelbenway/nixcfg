@@ -86,9 +86,10 @@ let
 
   # Check for duplicate port numbers
   findDuplicates = list: let
-    counts = builtins.foldl' (acc: x:
-      acc // {"${toString x}" = (acc."${toString x}" or 0) + 1;}) {}
-    list;
+    counts =
+      builtins.foldl' (acc: x:
+        acc // {"${toString x}" = (acc."${toString x}" or 0) + 1;}) {}
+      list;
   in
     builtins.filter (x: counts."${toString x}" > 1) (builtins.attrNames counts);
 
