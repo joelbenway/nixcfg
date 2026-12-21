@@ -697,6 +697,10 @@ in {
 
   services.caddy = {
     enable = true;
+    # Disable the unauthenticated localhost:2019 admin API so local processes cannot
+    # read expanded env secrets (e.g. COPYPARTY_IDP_HEADER) or reconfigure Caddy routes.
+    globalConfig = "admin off";
+    enableReload = false;
     package = pkgs.caddy.withPlugins {
       plugins = ["github.com/caddy-dns/cloudflare@v0.2.4"];
       hash = "sha256-rpvV/CHi6aqTqJbMtoSDuOUIENkhOdXwbOiXtOkJEmw=";
