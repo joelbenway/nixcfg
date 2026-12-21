@@ -17,11 +17,6 @@
       copyparty =
         rawServicesCatalog.copyparty
         // {
-          forwardAuth =
-            (rawServicesCatalog.copyparty.forwardAuth or {})
-            // {
-              enable = copypartyIdpEnabled && ((rawServicesCatalog.copyparty.forwardAuth or {}).enable or false);
-            };
           reverseProxyHeaders = lib.optional copypartyIdpEnabled "{$COPYPARTY_IDP_HEADER} 1";
         };
     };
@@ -764,6 +759,18 @@ in {
   systemd.services."container@copyparty".restartTriggers = lib.optionals copypartyIdpEnabled [
     copypartyIdpHeaderSecret
     copypartyIdpEnvSecret
+  ];
+
+  systemd.services.jellyfin.restartTriggers = lib.optionals jellyfinOidcEnabled [
+    jellyfinOidcSecret
+  ];
+
+  systemd.services.actual.restartTriggers = lib.optionals actualOidcEnabled [
+    actualOidcEnv
+  ];
+
+  systemd.services.vaultwarden.restartTriggers = lib.optionals vaultwardenOidcEnabled [
+    vaultwardenOidcEnv
   ];
 
   boot = {

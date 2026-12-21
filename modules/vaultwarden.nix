@@ -3,86 +3,12 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }: let
   ports = import (lib.custom.relativeToRoot "data/ports.nix");
   servicesCatalog = import (lib.custom.relativeToRoot "data/services.nix");
   cfg = config.vaultwarden;
   oidcDeps = lib.custom.oidcServiceDeps config cfg.oidc.enable;
-  vaultwardenPkg = config.services.vaultwarden.package.override {
-    inherit (config.services.vaultwarden) dbBackend;
-  };
-  vaultwardenStartScript = pkgs.writeShellScript "vaultwarden-start" ''
-    read_env_or_file() {
-      local key="$1"
-      local file_key="''${key}_FILE"
-      local value_set="''${!key+x}"
-      local file_set="''${!file_key+x}"
-      if [ -n "$value_set" ] && [ -n "$file_set" ]; then
-        return 2
-      elif [ -n "$value_set" ]; then
-        printf '%s' "''${!key}"
-      elif [ -n "$file_set" ]; then
-        local path="''${!file_key}"
-        local content
-        if [ -r "$path" ] && [ ! -d "$path" ] && content="$(<"$path")"; then
-          content="''${content#"''${content%%[![:space:]]*}"}"
-          content="''${content%"''${content##*[![:space:]]}"}"
-          printf '%s' "$content"
-        else
-          return 2
-        fi
-      else
-        return 1
-      fi
-    }
-
-    maybe_disable_sso() {
-      local sso_secret="" rc=0
-      sso_secret="$(read_env_or_file SSO_CLIENT_SECRET)" || rc=$?
-      [ "$rc" -eq 2 ] && return 0
-      [ -n "$sso_secret" ] && return 0
-
-      local sso_only=""
-      rc=0
-      sso_only="$(read_env_or_file SSO_ONLY)" || rc=$?
-      [ "$rc" -eq 2 ] && return 0
-      case "''${sso_only,,}" in
-        true | t | yes | y | 1) return 0 ;;
-      esac
-
-      local config_file="" data_folder=""
-      rc=0
-      config_file="$(read_env_or_file CONFIG_FILE)" || rc=$?
-      [ "$rc" -eq 2 ] && return 0
-      if [ "$rc" -eq 1 ]; then
-        rc=0
-        data_folder="$(read_env_or_file DATA_FOLDER)" || rc=$?
-        [ "$rc" -eq 2 ] && return 0
-        config_file="''${data_folder:-data}/config.json"
-      fi
-
-      if [ -r "$config_file" ] && [ ! -d "$config_file" ]; then
-        if ${lib.getExe pkgs.jq} -e '.sso_client_secret | type == "string" and length > 0' "$config_file" >/dev/null 2>&1; then
-          return 0
-        fi
-        if ${lib.getExe pkgs.jq} -e '.sso_only == true' "$config_file" >/dev/null 2>&1; then
-          return 0
-        fi
-        if ${lib.getExe pkgs.jq} -e '.sso_enabled == true' "$config_file" >/dev/null 2>&1; then
-          echo "vaultwarden: SSO_CLIENT_SECRET is unavailable, but $config_file sets sso_enabled=true (which overrides SSO_ENABLED=false); leaving config.json unmodified" >&2
-          return 0
-        fi
-      fi
-
-      echo "vaultwarden: SSO_CLIENT_SECRET is unavailable; disabling SSO for this startup so native login and sync remain available" >&2
-      export SSO_ENABLED=false
-    }
-
-    maybe_disable_sso
-    exec ${lib.getExe vaultwardenPkg} "$@"
-  '';
 in {
   options.vaultwarden = {
     enable = lib.mkEnableOption "Vaultwarden password manager";
@@ -179,7 +105,8 @@ in {
       dbBackend = "sqlite";
       backupDir = cfg.backupDir;
       environmentFile =
-        lib.optional (cfg.environmentFile != null) cfg.environmentFile;
+        lib.optional (cfg.environmentFile != null) cfg.environmentFile
+        ++ lib.optional (cfg.oidc.enable && cfg.oidc.clientSecretEnvFile != null) cfg.oidc.clientSecretEnvFile;
       config =
         {
           DOMAIN = "https://${cfg.domain}";
@@ -199,18 +126,9 @@ in {
         };
     };
 
-    systemd.services.vaultwarden = {
+    systemd.services.vaultwarden = lib.mkIf (oidcDeps != []) {
       after = oidcDeps;
       wants = oidcDeps;
-      # Missing OIDC secret file must not block native login/sync.
-      # Vaultwarden 1.37.5 exits with code 12 if SSO_ENABLED=true without SSO_CLIENT_SECRET,
-      # so wrap ExecStart to disable SSO at runtime when the secret is unavailable and password login is permitted.
-      serviceConfig = {
-        EnvironmentFile = lib.mkIf cfg.oidc.enable [
-          "-${cfg.oidc.clientSecretEnvFile}"
-        ];
-        ExecStart = lib.mkIf (cfg.oidc.enable && !cfg.oidc.only) (lib.mkForce "${vaultwardenStartScript}");
-      };
     };
 
     # Impermanence: persist Vaultwarden data and order service after bind mount
