@@ -699,7 +699,11 @@ in {
     enable = true;
     # Disable the unauthenticated localhost:2019 admin API so local processes cannot
     # read expanded env secrets (e.g. COPYPARTY_IDP_HEADER) or reconfigure Caddy routes.
-    globalConfig = "admin off";
+    # Bound shutdown wait so long-lived streams (ntfy, Vaultwarden, Jellyfin) do not stall restarts.
+    globalConfig = ''
+      admin off
+      grace_period 5s
+    '';
     enableReload = false;
     package = pkgs.caddy.withPlugins {
       plugins = ["github.com/caddy-dns/cloudflare@v0.2.4"];
