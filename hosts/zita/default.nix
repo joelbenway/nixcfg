@@ -120,6 +120,14 @@
     builtins.pathExists copypartyIdpHeaderSecret
     && builtins.pathExists copypartyIdpEnvSecret;
   copypartyIdpEnabled = hasAutheliaCoreSecrets && hasCopypartyIdpSecrets;
+  autheliaRenderSecrets =
+    lib.optional hasAutheliaCoreSecrets joelAutheliaHashSecret
+    ++ lib.optional (hasAutheliaCoreSecrets && hasKatyAutheliaHash) katyAutheliaHashSecret
+    ++ lib.optional (hasAutheliaCoreSecrets && hasAutheliaOidcSecrets && hasForgejoOidcSecret) forgejoOidcSecret
+    ++ lib.optional actualOidcEnabled actualOidcSecret
+    ++ lib.optional beszelOidcEnabled beszelOidcSecret
+    ++ lib.optional vaultwardenOidcEnabled vaultwardenOidcSecret
+    ++ lib.optional jellyfinOidcEnabled jellyfinOidcSecret;
   extraCaddyEnvFiles = lib.optional copypartyIdpEnabled "-${toString config.age.secrets.copyparty-idp-env.path}";
 in {
   imports = [
@@ -772,6 +780,10 @@ in {
   systemd.services.vaultwarden.restartTriggers = lib.optionals vaultwardenOidcEnabled [
     vaultwardenOidcEnv
   ];
+
+  # Re-render user hashes and OIDC client digests and restart Authelia when any rendered secret rotates.
+  systemd.services.authelia-main-render.restartTriggers = autheliaRenderSecrets;
+  systemd.services.authelia-main.restartTriggers = autheliaRenderSecrets;
 
   boot = {
     extraModulePackages = [];
