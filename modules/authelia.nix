@@ -139,26 +139,27 @@
         passwordHashFile = toString u.passwordHashFile;
       })
       cfg.users;
-    oidcClients = map (c:
-      {
-        client_id = c.clientId;
-        client_name = c.clientName;
-        public = c.public;
-        authorization_policy = c.authorizationPolicy;
-        require_pkce = c.requirePkce;
-        pkce_challenge_method = c.pkceChallengeMethod;
-        redirect_uris = c.redirectUris;
-        scopes = c.scopes;
-        response_types = c.responseTypes;
-        grant_types = c.grantTypes;
-        token_endpoint_auth_method = c.tokenEndpointAuthMethod;
-        clientSecretFile =
-          if c.clientSecretFile != null
-          then toString c.clientSecretFile
-          else null;
-      }
-      // c.extraConfig)
-    cfg.oidc.clients;
+    oidcClients =
+      map (c:
+        {
+          client_id = c.clientId;
+          client_name = c.clientName;
+          public = c.public;
+          authorization_policy = c.authorizationPolicy;
+          require_pkce = c.requirePkce;
+          pkce_challenge_method = c.pkceChallengeMethod;
+          redirect_uris = c.redirectUris;
+          scopes = c.scopes;
+          response_types = c.responseTypes;
+          grant_types = c.grantTypes;
+          token_endpoint_auth_method = c.tokenEndpointAuthMethod;
+          clientSecretFile =
+            if c.clientSecretFile != null
+            then toString c.clientSecretFile
+            else null;
+        }
+        // c.extraConfig)
+      cfg.oidc.clients;
   };
 
   renderScript = pkgs.writeScriptBin renderUnit ''

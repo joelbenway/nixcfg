@@ -37,32 +37,33 @@ in {
   }; # options
 
   config = {
-    home-manager.users = lib.mapAttrs (user: cfg:
-      lib.mkIf (cfg.gpgFile != null) {
-        programs = {
-          gpg = {
-            enable = true;
-            mutableKeys = true;
-            mutableTrust = true;
-          }; # gpg
-        }; # programs
+    home-manager.users =
+      lib.mapAttrs (user: cfg:
+        lib.mkIf (cfg.gpgFile != null) {
+          programs = {
+            gpg = {
+              enable = true;
+              mutableKeys = true;
+              mutableTrust = true;
+            }; # gpg
+          }; # programs
 
-        home.activation.importUserGpgKeys =
-          lib.mkIf (cfg.gpgFile != null)
-          (inputs.home-manager.lib.hm.dag.entryAfter ["writeBoundary"] ''
-            $DRY_RUN_CMD ${pkgs.gnupg}/bin/gpg --batch --quiet --import ${cfg.gpgFile}
-            for fpr in $(${pkgs.gnupg}/bin/gpg --show-keys --with-colons ${cfg.gpgFile} | ${pkgs.gawk}/bin/awk -F: '/^fpr:/ {print $10}'); do
-              echo "$fpr:6:" | $DRY_RUN_CMD ${pkgs.gnupg}/bin/gpg --import-ownertrust
-            done
-          '');
+          home.activation.importUserGpgKeys =
+            lib.mkIf (cfg.gpgFile != null)
+            (inputs.home-manager.lib.hm.dag.entryAfter ["writeBoundary"] ''
+              $DRY_RUN_CMD ${pkgs.gnupg}/bin/gpg --batch --quiet --import ${cfg.gpgFile}
+              for fpr in $(${pkgs.gnupg}/bin/gpg --show-keys --with-colons ${cfg.gpgFile} | ${pkgs.gawk}/bin/awk -F: '/^fpr:/ {print $10}'); do
+                echo "$fpr:6:" | $DRY_RUN_CMD ${pkgs.gnupg}/bin/gpg --import-ownertrust
+              done
+            '');
 
-        services = {
-          gpg-agent = {
-            enable = true;
-            pinentry.package = config.gpg.pinentryPackage;
-          }; # gpg-agent
-        }; # services
-      })
-    config.gpg.users;
+          services = {
+            gpg-agent = {
+              enable = true;
+              pinentry.package = config.gpg.pinentryPackage;
+            }; # gpg-agent
+          }; # services
+        })
+      config.gpg.users;
   };
 }
