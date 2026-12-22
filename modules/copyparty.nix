@@ -124,13 +124,18 @@ in {
         }
       ];
 
-      # Ensure container@copyparty stops before systemd-machined so systemd-nspawn's
-      # shutdown unregister D-Bus call does not re-activate systemd-machined.service
-      # without its socket during switch-to-configuration.
-      systemd.services."container@copyparty".after = [
-        "systemd-machined.service"
-        "systemd-machined.socket"
-      ];
+      # Keep systemd-machined.socket active before container@copyparty or systemd-machined starts,
+      # and stop container@copyparty before systemd-machined so D-Bus calls from systemd-nspawn
+      # cannot activate systemd-machined.service without its socket during switch-to-configuration.
+      systemd.services."container@copyparty" = {
+        wants = ["systemd-machined.socket"];
+        after = [
+          "systemd-machined.service"
+          "systemd-machined.socket"
+        ];
+      };
+
+      systemd.services.systemd-machined.wants = ["systemd-machined.socket"];
 
       firefox.publishedBookmarks.Services = [
         {
