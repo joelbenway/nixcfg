@@ -78,12 +78,26 @@ in {
     mediaWriters = map (u: u.name) (lib.filter (u: u.canWriteMedia) cfg.users);
     usersWithPasswords = lib.filter (u: u.passwordFile != null) cfg.users;
     idpKeyHeaderContainerPath = "/run/agenix/copyparty-idp-header";
+    usersGid = config.users.groups.users.gid;
+    nobodyUid = config.users.users.nobody.uid;
 
-    userVolumes = lib.listToAttrs (map (u: {
+    userVolumes = lib.listToAttrs (map (u: let
+        userUid = (config.users.users.${u.name} or {}).uid or null;
+      in {
         name = "/${u.name}";
         value = {
           path = "/storage/users/${u.name}";
           access.A = [u.name];
+          # Keep uploaded files/dirs owned by the host user so Samba (force user) and SSH stay accessible.
+          flags =
+            {
+              gid = usersGid;
+              chmod_d = "0700";
+              chmod_f = "0600";
+            }
+            // lib.optionalAttrs (userUid != null) {
+              uid = userUid;
+            };
         };
       })
       cfg.users);
@@ -203,6 +217,12 @@ in {
                     // lib.optionalAttrs (allUsers != []) {
                       A = allUsers;
                     };
+                  flags = {
+                    uid = nobodyUid;
+                    gid = usersGid;
+                    chmod_d = "2775";
+                    chmod_f = "0664";
+                  };
                 };
 
                 "/media" = {
@@ -214,6 +234,11 @@ in {
                     // lib.optionalAttrs (mediaWriters != []) {
                       A = mediaWriters;
                     };
+                  flags = {
+                    gid = usersGid;
+                    chmod_d = "2775";
+                    chmod_f = "0664";
+                  };
                 };
               }
               // userVolumes;

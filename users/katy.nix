@@ -7,5 +7,6 @@ in
     inherit lib;
     username = "katy";
     description = "Katy Benway";
+    uid = 1001;
     authorizedKeys = [keys.joel keys.katy];
   }
