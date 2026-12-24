@@ -32,9 +32,6 @@ in {
           ''
           + (old.preFixup or "");
       });
-      pihole-ftl = prev.pihole-ftl.overrideAttrs (old: {
-        env.NIX_CFLAGS_COMPILE = (old.env.NIX_CFLAGS_COMPILE or "") + " -Wno-error=unused-but-set-variable";
-      });
     })
   ];
 
