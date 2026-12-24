@@ -105,6 +105,7 @@ in {
     "d /mnt/cache/data 0775 root users -"
     "d /mnt/cache/data/public 2775 nobody users -"
     "d /mnt/cache/data/media 2775 root users -"
+    "d /mnt/cache/data/users 0755 root root -"
     "d /mnt/cache/appdata 0775 root users -"
     "d /mnt/disk1/public 2775 nobody users -"
     "d /mnt/disk1/media 2775 root users -"
@@ -155,10 +156,9 @@ in {
 
       find "$CACHE_SRC" -type f -atime +"$MIN_AGE_DAYS" ! -name "*.part" | while IFS= read -r file; do
         relpath="''${file#$CACHE_SRC/}"
-        target_dir="$STORAGE_DST/$(dirname "$relpath")"
-        mkdir -p "$target_dir"
-        echo "Evicting cold file: $relpath -> $target_dir/"
-        rsync -aHAX --remove-source-files "$file" "$target_dir/"
+        echo "Evicting cold file: $relpath -> $STORAGE_DST/$relpath"
+        # --relative with /./ preserves ownership, group, mode, ACLs, and xattrs on intermediate dirs.
+        rsync -aHAX --relative --remove-source-files "$CACHE_SRC/./$relpath" "$STORAGE_DST/"
       done
 
       # Clean up empty directories in cache
